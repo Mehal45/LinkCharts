@@ -65,10 +65,12 @@ const COLUMNS = [
   { id: "vs200", label: "vs 200 MA", get: (r) => r.vs200, fmt: pct, color: true, off: true },
   { id: "w1", field: "perf.w1", label: "Perf 1W", get: (r) => r.perf?.w1, fmt: pct, color: true, perf: true },
   { id: "m1", field: "perf.m1", label: "Perf 1M", get: (r) => r.perf?.m1, fmt: pct, color: true, perf: true },
-  { id: "m3", field: "perf.m3", label: "Perf 3M", get: (r) => r.perf?.m3, fmt: pct, color: true, perf: true, off: true },
-  { id: "m6", field: "perf.m6", label: "Perf 6M", get: (r) => r.perf?.m6, fmt: pct, color: true, perf: true, off: true },
+  { id: "m3", field: "perf.m3", label: "Perf 3M", get: (r) => r.perf?.m3, fmt: pct, color: true, perf: true },
+  { id: "m6", field: "perf.m6", label: "Perf 6M", get: (r) => r.perf?.m6, fmt: pct, color: true, perf: true },
   { id: "ytd", field: "perf.ytd", label: "Perf YTD", get: (r) => r.perf?.ytd, fmt: pct, color: true, perf: true },
-  { id: "y1", field: "perf.y1", label: "Perf 1Y", get: (r) => r.perf?.y1, fmt: pct, color: true, perf: true, off: true },
+  { id: "y1", field: "perf.y1", label: "Perf 1Y", get: (r) => r.perf?.y1, fmt: pct, color: true, perf: true },
+  { id: "y2", field: "perf.y2", label: "Perf 2Y", get: (r) => r.perf?.y2, fmt: pct, color: true, perf: true },
+  { id: "y3", field: "perf.y3", label: "Perf 3Y", get: (r) => r.perf?.y3, fmt: pct, color: true, perf: true },
   { id: "exchange", label: "Exchange", get: (r) => r.exchange, fmt: (v) => esc(v || ""), text: true, off: true },
   { id: "rating", label: "Analyst rating", get: (r) => r.rating, fmt: (v) => esc(v || "—"), text: true, off: true },
 ];
@@ -109,6 +111,9 @@ export class Screener {
       limit: saved.limit || 500,
       universe: saved.universe || "nifty500",
       dedupe: saved.dedupe ?? true,
+      view: saved.view || "table",
+      range: saved.range || "6M",
+      cols: saved.cols || "auto",
       page: 0,
     };
     this.meta = null;
@@ -116,11 +121,16 @@ export class Screener {
     this.loading = false;
     this.perf = new Map();
     this.openPill = null;
+    if (!saved.colsV2) { // show the 3M, 6M, 1Y, 2Y and 3Y performance columns once, after this update
+      const set = new Set([...this.state.columns, "m3", "m6", "y1", "y2", "y3"]);
+      this.state.columns = COLUMNS.map((c) => c.id).filter((c) => set.has(c));
+      this.save();
+    }
   }
 
   save() {
-    const { market, exchanges, filters, sectors, sort, columns, preset, limit, dedupe, universe } = this.state;
-    store.set("screener", { market, exchanges, filters, sectors, sort, columns, preset, limit, dedupe, universe });
+    const { market, exchanges, filters, sectors, sort, columns, preset, limit, dedupe, universe, view, range, cols } = this.state;
+    store.set("screener", { market, exchanges, filters, sectors, sort, columns, preset, limit, dedupe, universe, view, range, cols, colsV2: true });
   }
 
   async open() {
@@ -177,7 +187,7 @@ export class Screener {
   /** Rows after precise client-side filtering + sorting. */
   rows() {
     if (!this.data) return [];
-    let rows = this.data.rows.map((r) => ({ ...r, perf: r.perf ?? this.perf.get(r.symbol) }));
+    let rows = this.data.rows.map((r) => { const p = this.perf.get(r.symbol); return p ? { ...r, perf: p, vs50: r.vs50 ?? p.vs50, vs200: r.vs200 ?? p.vs200, chg52w: r.chg52w ?? p.y1 } : { ...r }; });
     if (this.state.sectors.length) rows = rows.filter((r) => !r.sector || this.state.sectors.includes(r.sector));
     if (this.state.dedupe) {
       // A company listed on two exchanges (e.g. RELIANCE.NS and RELIANCE.BO): keep the primary listing.
@@ -208,16 +218,36 @@ export class Screener {
     return rows;
   }
 
-  async loadPerf(symbols) {
-    const hasPerf = new Set((this.data?.rows || []).filter((r) => r.perf).map((r) => r.symbol));
-    const missing = symbols.filter((s) => !this.perf.has(s) && !hasPerf.has(s));
-    if (!missing.length || !this.state.columns.some((id) => COLUMNS.find((c) => c.id === id)?.perf)) return;
-    missing.forEach((s) => this.perf.set(s, null));
-    try {
-      const list = await api(`/api/perf?symbols=${missing.map(encodeURIComponent).join(",")}`);
-      for (const p of list) this.perf.set(p.symbol, p.error ? null : p);
-    } catch { missing.forEach((s) => this.perf.delete(s)); }
+  async loadPerf(symbols, all = false) {
+    if (!all && this.state.view !== "charts" && !this.state.columns.some((id) => COLUMNS.find((c) => c.id === id)?.perf)) return;
+    const full = (p) => p && "y3" in p;
+    const rowsBy = new Map((this.data?.rows || []).map((r) => [r.symbol, r]));
+    this.perfAsked ??= new Set();
+    const missing = symbols.filter((s) => !this.perf.has(s) && !this.perfAsked.has(s) && !full(rowsBy.get(s)?.perf));
+    if (!missing.length) return;
+    missing.forEach((s) => this.perfAsked.add(s));
+    await this.fetchPerf(missing);
+  }
+
+  /** Asks for performance; the server may answer "pending" for stocks it is still fetching, which are asked again every
+   *  5 seconds (one poll for everything) until all are in. */
+  async fetchPerf(list) {
+    this.perfWait ??= new Set();
+    for (let i = 0; i < list.length; i += 300) {
+      const part = list.slice(i, i + 300);
+      try {
+        const got = await api(`/api/perf?symbols=${part.map(encodeURIComponent).join(",")}`);
+        for (const p of got) {
+          if (p.pending) { if (!this.perf.has(p.symbol)) this.perfWait.add(p.symbol); }
+          else { this.perf.set(p.symbol, p.error ? null : p); this.perfWait.delete(p.symbol); }
+        }
+      } catch { part.forEach((s) => this.perfAsked?.delete(s)); }
+    }
+    this.perfPending = this.perfWait.size;
     this.renderTable();
+    if (this.perfWait.size && !this.perfTimer) {
+      this.perfTimer = setTimeout(() => { this.perfTimer = null; this.fetchPerf([...this.perfWait]); }, 5000);
+    }
   }
 
   // ---------------- rendering ----------------
@@ -353,11 +383,14 @@ export class Screener {
     if (!wrap) return;
     if (this.loading) { bar.innerHTML = `<span class="muted">Scanning…</span>`; wrap.innerHTML = `<div class="empty-note">Scanning stocks… the first scan downloads a year of prices for each stock (about 5–20 seconds), then it is cached for a few minutes.</div>`; return; }
     if (this.error) { bar.innerHTML = ""; wrap.innerHTML = `<div class="error-note">${esc(this.error)}</div>`; return; }
+    this.clearMinis();
     if (!this.data) return;
+    if (this.state.view === "charts") return this.renderCharts();
     const rows = this.rows();
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     this.state.page = Math.min(this.state.page, pages - 1);
     const pageRows = rows.slice(this.state.page * PAGE, (this.state.page + 1) * PAGE);
+    const inScr = this.scrSet();
     const cols = this.state.columns.map((id) => COLUMNS.find((c) => c.id === id)).filter((c) => c && this.available(c.field ?? c.id));
     // Where there is no market cap (India), show value traded instead so the default sort is visible.
     if (!this.available("mcap") && !cols.some((c) => c.id === "turnover")) cols.splice(Math.min(5, cols.length), 0, COLUMNS.find((c) => c.id === "turnover"));
@@ -365,7 +398,10 @@ export class Screener {
     const arrow = (id) => (sk === id ? (sd === "desc" ? " ▼" : " ▲") : "");
     bar.innerHTML = `
       <span><b>${rows.length.toLocaleString()}</b> match${rows.length === 1 ? "" : "es"} <span class="muted">· ${esc(this.data.universe || `scanned ${this.data.returned.toLocaleString()} largest of ${this.data.total.toLocaleString()} stocks`)}</span></span>
+      ${this.perfPending ? `<span class="muted small">· performance loading: ${this.perfPending.toLocaleString()} left</span>` : ""}
       <span class="spacer"></span>
+      ${FOLD_BTNS}
+      <button id="sc-view" title="Small charts of these stocks">▦ Chart view</button>
       <div class="menu"><button id="sc-cols">☷ Columns</button><div class="menu-pop right" id="sc-cols-pop" hidden>
         ${COLUMNS.map((c) => `<label class="col-opt"><input type="checkbox" data-col="${c.id}" ${this.state.columns.includes(c.id) ? "checked" : ""}/> ${esc(c.label)}${c.perf ? ' <span class="muted small">(loads per page)</span>' : ""}</label>`).join("")}
       </div></div>
@@ -382,12 +418,13 @@ export class Screener {
           const pending = c.perf && r.perf === undefined;
           return `<td class="${c.text ? "" : "num"} ${c.color ? cls(v) : ""} ${c.hot?.(v) ? "hot" : ""}">${pending ? '<span class="muted">…</span>' : c.fmt(v, r)}</td>`;
         }).join("")}
-        <td><button class="icon small" data-add="${esc(r.symbol)}" title="Add to the current watchlist">＋</button></td>
+        <td class="sc-acts">${this.starBtn(r.symbol, inScr)}<button class="icon small" data-add="${esc(r.symbol)}" title="Add to the current watchlist">＋</button></td>
       </tr>`).join("")}</tbody></table>` : `<div class="empty-note">No stocks match these filters. Try widening a range or press Reset filters.</div>`;
 
     bar.onclick = (e) => {
       if (e.target.id === "sc-cols") { this.el.querySelector("#sc-cols-pop").hidden = !this.el.querySelector("#sc-cols-pop").hidden; return; }
       if (e.target.id === "sc-watch") return this.saveAsWatchlist(rows);
+      if (e.target.id === "sc-view") { this.state.view = "charts"; this.state.page = 0; this.save(); this.renderTable(); wrap.scrollTop = 0; return; }
       const pg = e.target.dataset.page;
       if (pg) { this.state.page += +pg; this.renderTable(); wrap.scrollTop = 0; }
     };
@@ -409,14 +446,168 @@ export class Screener {
         this.state.page = 0;
         this.save(); this.renderTable();
         // Sorting by a performance column needs data for every row, not just this page.
-        if (COLUMNS.find((c) => c.id === id)?.perf) this.loadPerf(this.rows().map((r) => r.symbol).slice(0, 100));
+        if (COLUMNS.find((c) => c.id === id)?.perf) this.loadPerf(this.rows().map((r) => r.symbol), true);
         return;
       }
+      const st = e.target.closest("[data-star]");
+      if (st) return this.toggleStar(st);
       const add = e.target.closest("[data-add]")?.dataset.add;
       if (add) { this.onAddToWatchlist([add]); return; }
       const sym = e.target.closest("tr[data-sym]")?.dataset.sym;
       if (sym) this.onOpenSymbol(sym);
     };
+    this.loadPerf(pageRows.map((r) => r.symbol));
+  }
+
+  /** Symbols in the "Screener watchlist" (the ☆ buttons add to it). */
+  scrSet() {
+    const l = (store.get("watchlists", null) || []).find((x) => x.name === "Screener watchlist");
+    return new Set((l?.items || []).filter((i) => i.t === "sym").map((i) => i.s));
+  }
+
+  starBtn(sym, set) {
+    const on = set.has(sym);
+    return `<button class="icon small sc-star ${on ? "on" : ""}" data-star="${esc(sym)}" title="${on ? "In" : "Add to"} the Screener watchlist${on ? " (click to remove)" : ""}">${on ? "★" : "☆"}</button>`;
+  }
+
+  toggleStar(btn) {
+    bus.emit("screener-watch", btn.dataset.star);
+    const on = this.scrSet().has(btn.dataset.star);
+    btn.outerHTML = this.starBtn(btn.dataset.star, new Set(on ? [btn.dataset.star] : []));
+  }
+
+  /** "On screen" layouts: that many charts fill the visible area (1, 2, 3 side by side; 4 = 2x2, 6 = 3x2, 9 = 3x3). */
+  sizeGrid() {
+    const wrap = this.el.querySelector("#sc-wrap"), grid = wrap?.querySelector(".sc-grid");
+    if (!grid) return;
+    const L = { 1: [1, 1], 2: [2, 1], 3: [3, 1], 4: [2, 2], 6: [3, 2], 9: [3, 3] }[this.state.cols];
+    if (!L) { grid.style.gridTemplateColumns = ""; grid.style.removeProperty("--sc-h"); return; }
+    const [c, r] = L, h = Math.max(140, Math.floor((wrap.clientHeight - 20 - 10 * (r - 1)) / r) - 38);
+    grid.style.gridTemplateColumns = `repeat(${c}, minmax(0, 1fr))`;
+    grid.style.setProperty("--sc-h", h + "px");
+  }
+
+  clearMinis() {
+    this.miniObs?.disconnect();
+    (this.minis || []).forEach((c) => { try { c.remove(); } catch {} });
+    this.minis = [];
+  }
+
+  /** Daily candles for a small chart (5 years, one request per stock, kept for 10 minutes). */
+  miniData(sym) {
+    this.miniCache ??= new Map();
+    const hit = this.miniCache.get(sym);
+    if (hit && Date.now() - hit.at < 600_000) return hit.p;
+    const p = new Promise((resolve, reject) => {
+      (this.miniQueue ??= []).push({ sym, resolve, reject });
+      this.pumpMini();
+    });
+    this.miniCache.set(sym, { at: Date.now(), p });
+    p.catch(() => this.miniCache.delete(sym));
+    return p;
+  }
+
+  pumpMini() {
+    this.miniBusy ??= 0;
+    while (this.miniBusy < 4 && this.miniQueue.length) {
+      const job = this.miniQueue.shift();
+      this.miniBusy++;
+      api(`/api/chart?symbol=${encodeURIComponent(job.sym)}&interval=1d`).then((d) => job.resolve(d), job.reject)
+        .finally(() => { this.miniBusy--; this.pumpMini(); });
+    }
+  }
+
+  async drawMini(card) {
+    const sym = card.dataset.sym, box = card.querySelector(".sc-mini"), chgEl = card.querySelector("[data-chg]");
+    const days = { "1M": 30, "3M": 91, "6M": 182, "1Y": 365, "2Y": 730, "3Y": 1095, "5Y": 1826 }[this.state.range] || 182;
+    let data;
+    try { data = await this.miniData(sym); } catch { box.outerHTML = `<div class="sc-mini-note">No chart data</div>`; return; }
+    if (!card.isConnected || this.state.view !== "charts") return;
+    let c = (data.candles || []).filter((x) => x.open != null);
+    if (!c.length) { box.outerHTML = `<div class="sc-mini-note">No chart data</div>`; return; }
+    const from = c[c.length - 1].time - days * 86400;
+    c = c.filter((x) => x.time >= from);
+    if (days >= 730) { // weekly candles for long ranges so each candle stays readable
+      const wk = new Map();
+      for (const x of c) {
+        const d = new Date(x.time * 1000), k = x.time - ((d.getUTCDay() + 6) % 7) * 86400;
+        const w = wk.get(k);
+        if (!w) wk.set(k, { time: k, open: x.open, high: x.high, low: x.low, close: x.close });
+        else { w.high = Math.max(w.high, x.high); w.low = Math.min(w.low, x.low); w.close = x.close; }
+      }
+      c = [...wk.values()];
+    }
+    const chg = (c[c.length - 1].close / c[0].open - 1) * 100;
+    chgEl.textContent = (chg >= 0 ? "+" : "") + chg.toFixed(1) + "%";
+    chgEl.className = "sc-card-c " + (chg >= 0 ? "up" : "down");
+    const css = getComputedStyle(document.documentElement), v = (n, d) => css.getPropertyValue(n).trim() || d;
+    const chart = LightweightCharts.createChart(box, {
+      autoSize: true, layout: { background: { color: "transparent" }, textColor: v("--muted", "#8a919c"), fontSize: 10, attributionLogo: false },
+      grid: { vertLines: { visible: false }, horzLines: { color: v("--line", "#2a3039") } },
+      rightPriceScale: { mode: 1, borderVisible: false }, timeScale: { borderVisible: false },
+      handleScroll: false, handleScale: false, crosshair: { mode: 1 },
+    });
+    const up = v("--up", "#22ab94"), down = v("--down", "#f23645");
+    chart.addCandlestickSeries({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false,
+      priceLineVisible: false, lastValueVisible: true }).setData(c);
+    chart.timeScale().fitContent();
+    this.minis.push(chart);
+  }
+
+  renderCharts() {
+    const wrap = this.el.querySelector("#sc-wrap"), bar = this.el.querySelector("#sc-bar");
+    this.clearMinis();
+    const rows = this.rows();
+    const PER = this.state.cols === "9" ? 27 : 24;
+    const inScr = this.scrSet();
+    const pages = Math.max(1, Math.ceil(rows.length / PER));
+    this.state.page = Math.min(this.state.page, pages - 1);
+    const pageRows = rows.slice(this.state.page * PER, (this.state.page + 1) * PER);
+    const [sk, sd] = this.state.sort;
+    const sortOpts = [["symbol", "Symbol"], ...COLUMNS.filter((c) => !c.text && this.available(c.field ?? c.id)).map((c) => [c.id, c.label])];
+    bar.innerHTML = `
+      <span><b>${rows.length.toLocaleString()}</b> match${rows.length === 1 ? "" : "es"}</span>
+      <label class="small">Sort by <select id="sc-sort">${sortOpts.map(([k, l]) => `<option value="${k}" ${k === sk ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      <button class="small" id="sc-dir" title="Flip the order">${sd === "desc" ? "▼ High first" : "▲ Low first"}</button>
+      <span class="muted small">On screen:</span><span class="sc-ranges">${[["auto", "Auto"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["6", "6"], ["9", "9"]].map(([k, l]) => `<button class="small ${k === (this.state.cols || "auto") ? "on" : ""}" data-cols="${k}" title="${k === "auto" ? "As many small charts as fit" : k + " chart" + (k === "1" ? "" : "s") + " fill the screen"}">${l}</button>`).join("")}</span>
+      <span class="muted small">Chart:</span><span class="sc-ranges">${["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"].map((k) => `<button class="small ${k === this.state.range ? "on" : ""}" data-range="${k}">${k}</button>`).join("")}</span>
+      ${this.perfPending ? `<span class="muted small">· performance loading: ${this.perfPending.toLocaleString()} left</span>` : ""}
+      <span class="spacer"></span>
+      ${FOLD_BTNS}
+      <button id="sc-view" title="Back to the table">☰ Table view</button>
+      <span class="muted small">Page ${this.state.page + 1}/${pages}</span>
+      <button class="small" data-page="-1" ${this.state.page === 0 ? "disabled" : ""}>‹</button>
+      <button class="small" data-page="1" ${this.state.page >= pages - 1 ? "disabled" : ""}>›</button>`;
+    wrap.innerHTML = rows.length ? `<div class="sc-grid">${pageRows.map((r) => `<div class="sc-card" data-sym="${esc(r.symbol)}">
+        <div class="sc-card-h"><b>${esc(short(r.symbol))}</b><em class="ex-tag">${esc(exLabel(r))}</em><span class="sc-card-n">${esc(r.name || "")}</span>
+        <span class="sc-card-p">${fmtPx(r.price, r.price < 1 ? 4 : 2)}</span><span class="sc-card-c" data-chg></span>${this.starBtn(r.symbol, inScr)}</div>
+        <div class="sc-mini"></div></div>`).join("")}</div>`
+      : `<div class="empty-note">No stocks match these filters. Try widening a range or press Reset filters.</div>`;
+    const go = () => { this.state.page = 0; this.save(); this.renderTable(); wrap.scrollTop = 0; };
+    bar.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.id === "sc-view") { this.state.view = "table"; return go(); }
+      if (b.id === "sc-dir") { this.state.sort = [sk, sd === "desc" ? "asc" : "desc"]; return go(); }
+      if (b.dataset.range) { this.state.range = b.dataset.range; this.save(); return this.renderTable(); }
+      if (b.dataset.cols) { this.state.cols = b.dataset.cols; this.state.page = 0; this.save(); this.renderTable(); wrap.scrollTop = 0; return; }
+      if (b.dataset.page) { this.state.page += +b.dataset.page; this.renderTable(); wrap.scrollTop = 0; }
+    };
+    bar.onchange = (e) => {
+      if (e.target.id !== "sc-sort") return;
+      this.state.sort = [e.target.value, e.target.value === "symbol" ? "asc" : "desc"];
+      go();
+      if (COLUMNS.find((c) => c.id === e.target.value)?.perf) this.loadPerf(this.rows().map((r) => r.symbol), true);
+    };
+    wrap.onclick = (e) => { const st = e.target.closest("[data-star]"); if (st) return this.toggleStar(st);
+      const sym = e.target.closest(".sc-card")?.dataset.sym; if (sym) this.onOpenSymbol(sym); };
+    this.sizeGrid();
+    this.gridRO ??= new ResizeObserver(() => this.sizeGrid());
+    this.gridRO.observe(wrap);
+    this.miniObs = new IntersectionObserver((ents) => ents.forEach((en) => {
+      if (en.isIntersecting) { this.miniObs.unobserve(en.target); this.drawMini(en.target); }
+    }), { root: wrap, rootMargin: "300px" });
+    wrap.querySelectorAll(".sc-card").forEach((c) => this.miniObs.observe(c));
     this.loadPerf(pageRows.map((r) => r.symbol));
   }
 
@@ -429,3 +620,7 @@ export class Screener {
   }
 }
 
+
+const FOLD_BTNS = "<button class=\"small\" id=\"sc-fold\" title=\"Hide or show the screener options (more room for charts)\"></button><button class=\"small\" id=\"sc-full\" title=\"Full screen (Esc leaves)\">\u26f6</button><button class=\"small\" id=\"sc-x\" title=\"Close the screener (Esc)\">\u2715</button>";
+
+{ const s = document.createElement('style'); s.textContent = "\n.sc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; padding: 6px 8px 14px; }\n.sc-card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 4px; cursor: pointer; min-width: 0; }\n.sc-card:hover { border-color: var(--accent); }\n.sc-card-h { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; min-width: 0; }\n.sc-card-n { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }\n.sc-card-p { font-variant-numeric: tabular-nums; }\n.sc-card-c { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 58px; text-align: right; }\n.sc-mini { height: var(--sc-h, 170px); margin-top: 4px; }\n.sc-mini-note { height: var(--sc-h, 170px); display: grid; place-items: center; color: var(--muted); font-size: 12px; }\n.sc-ranges { display: inline-flex; gap: 3px; }\n.sc-ranges button.on, #sc-view.on { border-color: var(--accent); color: var(--accent2); }\n.sc-star { color: var(--muted); font-size: 14px; line-height: 1; padding: 0 4px; }\n.sc-star.on { color: #f5b301; }\n.sc-card-h .sc-star { margin-left: 2px; }\n.sc-acts { white-space: nowrap; }\n"; document.head.appendChild(s); }

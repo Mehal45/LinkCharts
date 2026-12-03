@@ -11,6 +11,7 @@ export const THEME = {
   timeScale: { borderColor: "#2a3039", rightOffset: 8 },
   crosshair: { mode: LC.CrosshairMode.Normal },
   autoSize: true,
+  kineticScroll: { mouse: false, touch: true },  // glide after letting go on touch only; a mouse flick threw the chart far back (20 Nov 2026)
 };
 
 /** "#rrggbb" + opacity → "rgba(r,g,b,a)"; other color strings pass through. */
@@ -28,6 +29,7 @@ export class ChartView {
     this.legendEl = legend;
     this.palette = { bg: "#0f1115", text: "#9aa1ac", grid: "#1a1f26", up: "#22ab94", down: "#f23645", line: "#2962ff", crosshair: "#758696" };
     this.chart = LC.createChart(mainPane, this.chartOptions());
+    this.chart.priceScale("right").applyOptions({ mode: LC.PriceScaleMode.Logarithmic });  // log by default
     this.type = "candles";
     this.candles = [];
     this.meta = null;
@@ -40,12 +42,27 @@ export class ChartView {
     this.hover = null;
     this.chart.subscribeCrosshairMove((p) => {
       this.hover = p?.time != null ? p.time : null;
-      this.renderLegend();
+      this._legendSoon();  // once per frame at most (19 Nov 2026)
       const price = p?.point ? this.price?.coordinateToPrice(p.point.y) : null;
       bus.emit("crosshair", { time: p?.time ?? null, price, view: this, point: p?.point ?? null });
     });
     this._syncing = false;
     this._subscribeSync(this.chart);
+    // 19 Nov 2026: know when a drag is going on, so live ticks wait for it to end
+    this._dragging = false;
+    mainPane.addEventListener("pointerdown", (e) => { this._dragging = true; this._dragX = e.clientX; this._dragY = e.clientY; }, { passive: true });
+    // 19 Nov 2026: dragging the chart sideways must not rescale it up and down. Once a drag really moves,
+    // the price axis stops auto-fitting and stays as it is (a new symbol or timeframe, or a double-click on the
+    // price axis, turns auto-fit back on).
+    window.addEventListener("pointermove", (e) => {
+      if (!this._dragging || this._dragX == null || Math.abs(e.clientX - this._dragX) + Math.abs(e.clientY - this._dragY) < 4) return;
+      this._dragX = null;
+      const ps = this.chart.priceScale("right");
+      if (ps.options().autoScale) ps.applyOptions({ autoScale: false });
+    }, { passive: true });
+    window.addEventListener("pointerup", () => { this._dragging = false; }, { passive: true });
+    window.addEventListener("pointercancel", () => { this._dragging = false; }, { passive: true });
+    this._smoothWheel(charts);  // eased wheel / trackpad zoom and scroll (19 Nov 2026)
     this.buildPriceSeries();
   }
 
@@ -129,6 +146,7 @@ export class ChartView {
   /** Replaces all data. `fitTail` = show the last N bars. */
   setData(candles, meta, { keepView = false } = {}) {
     const metaChanged = meta && meta.symbol !== this.meta?.symbol;
+    this._wheelShift(candles, keepView);  // before the bars change (20 Nov 2026)
     this.candles = candles;
     if (meta) this.meta = meta;
     if (metaChanged) this.price.applyOptions({ priceFormat: this.priceFormat() });
@@ -164,8 +182,93 @@ export class ChartView {
       this.price.update(this.priceData([c])[0]);
       this.volume?.update(this.volumeData([c])[0]);
     }
-    this.renderStudies();
-    this.renderLegend();
+    this._liveStudies();
+    this._legendSoon();
+  }
+
+  /** Live ticks redraw the indicators at most once a second and never during a drag (19 Nov 2026). */
+  _liveStudies() {
+    if (this._studyT) return;
+    const run = () => {
+      if (this._dragging) { this._studyT = setTimeout(run, 200); return; }
+      this._studyT = null;
+      this.renderStudies();
+    };
+    this._studyT = setTimeout(run, 1000);
+  }
+
+  /** Eased wheel / trackpad zoom and scroll (19 Nov 2026). */
+  _smoothWheel(el) {
+    // the target lives on the chart (this._wtgt) so setData can move it when older bars are added (20 Nov fix)
+    let raf = 0;
+    const ts = () => this.chart.timeScale();
+    const stop = () => { this._wtgt = null; if (raf) cancelAnimationFrame(raf); raf = 0; };
+    this._wheelStop = stop;
+    const step = () => {
+      raf = 0;
+      const cur = ts().getVisibleLogicalRange(), tgt = this._wtgt;
+      if (!cur || !tgt) return;
+      const k = 0.2;  // share of the way per frame: smooth start, soft stop
+      const f = cur.from + (tgt.from - cur.from) * k, t = cur.to + (tgt.to - cur.to) * k;
+      const done = Math.abs(tgt.from - f) < 0.01 && Math.abs(tgt.to - t) < 0.01;
+      ts().setVisibleLogicalRange(done ? tgt : { from: f, to: t });
+      if (done) this._wtgt = null; else raf = requestAnimationFrame(step);
+    };
+    el.addEventListener("pointerdown", stop, { capture: true, passive: true });
+    el.addEventListener("wheel", (e) => {
+      const o = this.chart.options();
+      if (o.handleScale === false || o.handleScroll === false || !this.candles.length) return;
+      const cur = ts().getVisibleLogicalRange();
+      if (!cur) return;
+      e.preventDefault(); e.stopPropagation();
+      const base = this._wtgt || cur, width = base.to - base.from;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      const box = this.mainPane.getBoundingClientRect();
+      let from = base.from, to = base.to;
+      if (Math.abs(dx) > Math.abs(dy) && !e.ctrlKey) {  // sideways swipe: scroll
+        const bars = dx * width / Math.max(200, box.width);
+        from += bars; to += bars;
+      } else {  // wheel / pinch: zoom around the bar under the mouse
+        let a = ts().coordinateToLogical(e.clientX - box.left);
+        if (a == null) a = cur.to;
+        const anchor = base.from + ((a - cur.from) / (cur.to - cur.from)) * width;
+        const z = Math.exp(Math.max(-80, Math.min(80, dy)) * (e.ctrlKey ? 0.01 : 0.0022));
+        const w = Math.min(Math.max(width * z, 8), this.candles.length + 150);
+        from = anchor - (anchor - base.from) * (w / width);
+        to = from + w;
+      }
+      const n = this.candles.length, w2 = to - from;  // keep a few bars on screen
+      if (to < 5) { to = 5; from = to - w2; }
+      if (from > n - 5) { from = n - 5; to = from + w2; }
+      this._wtgt = { from, to };
+      if (!raf) raf = requestAnimationFrame(step);
+    }, { capture: true, passive: false });
+  }
+
+  /** 20 Nov 2026 the older bars load a
+   * moment after the newest ones and are added on the left, which renumbers every bar. A zoom still easing toward its
+   * old target then pulled the view back by that many bars. Move the target with the bars; on a new symbol or
+   * timeframe just stop the zoom. */
+  _wheelShift(candles, keepView) {
+    if (!this._wtgt) return;
+    if (!keepView || !this.candles.length) { this._wheelStop?.(); return; }
+    const first = this.candles[0].time, i = candles.findIndex((c) => c.time === first);
+    if (i < 0) { this._wheelStop?.(); return; }
+    if (i > 0) this._wtgt = { from: this._wtgt.from + i, to: this._wtgt.to + i };
+  }
+
+  /** The legend, once per screen frame at most, and only when what it shows changed (19 Nov 2026). */
+  _legendSoon() {
+    if (this._legRaf) return;
+    this._legRaf = requestAnimationFrame(() => {
+      this._legRaf = 0;
+      const last = this.candles[this.candles.length - 1];
+      const key = `${this.hover}|${this.candles.length}|${last?.close}|${this.studies.length}|${this.delayMin}`;
+      if (key === this._legKey) return;
+      this._legKey = key;
+      this.renderLegend();
+    });
   }
 
   showTail(n) {
@@ -235,7 +338,7 @@ export class ChartView {
       if (def.kind === "overlay") this._setOverlay(s, out);
       else this._setPane(s, out);
     }
-    const range = this.chart.timeScale().getVisibleLogicalRange();
+    const range = this._dragging ? null : this.chart.timeScale().getVisibleLogicalRange();
     if (range) for (const p of this.panes.values()) p.chart.timeScale().setVisibleLogicalRange(range);
   }
 
@@ -295,7 +398,7 @@ export class ChartView {
     const studies = this.studies.filter((s) => ["overlay", "volume"].includes(INDICATORS[s.type]?.kind))
       .map((s) => `<span class="leg-study" data-study="${s.id}">${esc(shortLabel(s.type, s.params))}<b data-edit="${s.id}" title="Settings">⚙</b><b data-remove="${s.id}" title="Remove">✕</b></span>`).join("");
     this.legendEl.innerHTML = `
-      <div class="l1"><b>${esc(short(this.meta.symbol))}</b><span class="muted">${esc(this.meta.name || "")} · ${esc(this.meta.exchange || "")}</span></div>
+      <div class="l1"><b>${esc(short(this.meta.symbol))}</b><span class="muted">${esc(this.meta.name || "")} · ${esc(this.meta.exchange || "")}</span>${this.delayMin >= 2 ? `<span class="delay-tag" title="This source sends prices late" style="margin-left:6px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,.18);color:#d97706;font-weight:600;font-size:11px">delayed ${this.delayMin} min</span>` : ""}</div>
       <div class="l2">
         <span>O <i class="${cls(ch)}">${fmtPx(bar.open, d)}</i></span><span>H <i class="${cls(ch)}">${fmtPx(bar.high, d)}</i></span>
         <span>L <i class="${cls(ch)}">${fmtPx(bar.low, d)}</i></span><span>C <i class="${cls(ch)}">${fmtPx(bar.close, d)}</i></span>

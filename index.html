@@ -1,11 +1,13 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <!--LC_FIRST_PAINT-->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LinkCharts</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@300;400;500;600;700&family=Quicksand:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <script src="/src/clock12.js"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -470,8 +472,9 @@
     .upd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0; }
     .upd-box { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
   </style>
+  <link rel="stylesheet" href="/src/ui-tweaks.css" />
 </head>
-<body>
+<body><script>document.body.classList.add("bp-collapsed", ...(window.__lcFirst?.cls || [])); document.currentScript.remove();</script>
   <div class="app">
     <header>
       <div class="brand">Link<span>Charts</span></div>
@@ -490,8 +493,13 @@
       <button id="replayBtn" title="Bar replay (Alt+R)">⏪<span class="lbl"> Replay</span></button>
       <button id="tradeBtn" title="Paper trade">📄<span class="lbl"> Trade</span></button>
       <button id="screenerBtn" title="Stock screener">🔍<span class="lbl"> Screener</span></button>
-      <button id="themeBtn" title="Themes">🎨<span class="lbl"> Theme</span></button>
+      <button id="lcDark" class="icon">☾</button><script>if (window.__lcFirst?.dark) document.getElementById("lcDark").textContent = "☀"; document.currentScript.remove();</script><button id="themeBtn" title="Themes">🎨<span class="lbl"> Theme</span></button>
       <span class="spacer"></span>
+      <div class="menu">
+              <button class="small" id="layoutBtn" title="Chart layout — show several charts side by side">⊞ Layout</button>
+              <div class="menu-pop right layout-pop" id="layoutPop" hidden></div>
+            </div>
+            <button class="small" id="fitBtn" title="Fit all data">⤢</button>
       <span id="sourceBadge"></span>
       <span class="hstatus" id="mstatus"></span>
       <button class="icon" id="settingsBtn" title="Data sources & API keys">⚙</button>
@@ -506,23 +514,18 @@
           <div class="chart-bar">
             <span class="muted small" id="updated"></span>
             <span class="spacer"></span>
-            <div class="menu">
-              <button class="small" id="layoutBtn" title="Chart layout — show several charts side by side">⊞ Layout</button>
-              <div class="menu-pop right layout-pop" id="layoutPop" hidden></div>
-            </div>
-            <button class="small" id="fitBtn" title="Fit all data">⤢ Fit</button>
           </div>
           <div class="slots" id="slots"></div>
         </div>
-        <section class="bottom" id="bottomPanel"></section>
+        <div class="lc-grip lc-grip-bp" title="Drag to resize · double-click to reset"></div><section class="bottom" id="bottomPanel"></section>
       </section>
 
-      <aside class="right">
+      <aside class="right"><script>if (window.__lcFirst?.sized) document.currentScript.parentElement.classList.add("lc-sized"); document.currentScript.remove();</script>
         <div>
           <div class="side-panel" id="watchPanel"></div>
           <div class="side-panel" id="alertsPanel" hidden></div>
         </div>
-        <div class="details" id="details"></div>
+        <div class="lc-grip lc-grip-y" title="Drag to resize · double-click to reset"></div><div class="details" id="details"></div><div class="lc-grip lc-grip-x" title="Drag to resize · double-click to reset"></div>
       </aside>
 
       <nav class="side-tabs" id="sideTabs">
@@ -539,5 +542,6 @@
   </div>
   <div id="toasts"></div>
   <script type="module" src="/src/boot.js"></script>
+  <script type="module" src="/src/ui-tweaks.js"></script>
 </body>
 </html>

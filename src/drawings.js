@@ -1,6 +1,6 @@
 // Drawing tools rendered as a Lightweight Charts series primitive, so they pan/zoom with the chart.
 // A drawing is { id, type, points: [{ time, price }], color, width, text? }, stored per symbol.
-import { store, uid, bus, fmtPx, esc, precisionFor, askText, askConfirm } from "./util.js";
+import { store, uid, bus, fmtPx, fmtVol, esc, precisionFor, askText, askConfirm } from "./util.js";
 
 export const TOOLS = [
   { id: "cursor", icon: "↖", label: "Cursor", key: "" },
@@ -13,6 +13,7 @@ export const TOOLS = [
   { id: "rect", icon: "▭", label: "Rectangle", key: "Alt+Shift+R", points: 2 },
   { id: "fib", icon: "≣", label: "Fib retracement", key: "Alt+F", points: 2 },
   { id: "text", icon: "T", label: "Text note", key: "", points: 1 },
+  { id: "measure", icon: "📏", label: "Measure: drag to see points, %, bars and time (or Shift+drag anytime)", key: "" },
 ];
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const FIB_COLORS = ["#868e96", "#f03e3e", "#fd7e14", "#40c057", "#15aabf", "#4c6ef5", "#868e96"];
@@ -83,6 +84,7 @@ export class Drawings {
   setSymbol(symbol) {
     this.symbol = symbol;
     this.items = store.get(`drawings:${symbol}`, []);
+    this.measure = null;
     this.select(null);
     this.redraw();
   }
@@ -110,6 +112,7 @@ export class Drawings {
   }
 
   setTool(tool) {
+    if (tool !== "cursor") this.measure = null;
     this.tool = tool;
     this.placing = null;
     this.view.chart.applyOptions({ handleScroll: tool === "cursor", handleScale: tool === "cursor" });
@@ -153,6 +156,29 @@ export class Drawings {
     if (e.button !== 0 || e.target.closest(".float-bar, .legend, .replay-pick")) return;
     const pos = this.local(e);
     if (pos.x > this.view.paneWidth()) return; // price axis
+    if (this.measure?.awaiting) {  // measure, click-click: this click sets the end
+      e.stopPropagation(); e.preventDefault();
+      const p = this.toPoint(pos);
+      if (p) this.measure.b = p;
+      this.measure.awaiting = false; this.endMeasure(); return;
+    }
+    if (this.measure && !this.measure.dragging) {  // a measure on screen: this click clears it
+      this.measure = null; this.redraw();
+      if (this.tool === "cursor" && !e.shiftKey) { e.stopPropagation(); e.preventDefault(); return; }
+    }
+    if (this.tool === "measure" || (e.shiftKey && this.tool === "cursor")) {
+      e.stopPropagation(); e.preventDefault();
+      const p = this.toPoint(pos);
+      if (!p) return;
+      const m = this.measure = { a: p, b: { ...p }, dragging: true };
+      this.redraw();
+      this.dragLoop(e, (p2) => { m.b = p2; }, (end) => {
+        m.dragging = false;
+        if (Math.hypot(end.x - pos.x, end.y - pos.y) < 5) { m.awaiting = true; return; }
+        this.endMeasure();
+      });
+      return;
+    }
 
     if (this.placing?.awaitingClick) {
       e.stopPropagation(); e.preventDefault();
@@ -167,7 +193,7 @@ export class Drawings {
       const p = this.toPoint(pos);
       if (!p) return;
       const def = TOOLS.find((t) => t.id === this.tool);
-      const d = { id: uid(), type: this.tool, points: def.points === 2 ? [p, { ...p }] : [p], color: DEFAULT_COLOR[this.tool], width: 2 };
+      const d = { id: uid(), type: this.tool, points: def.points === 2 ? [p, { ...p }] : [p], color: store.get(`draw-color:${this.tool}`, DEFAULT_COLOR[this.tool]), width: store.get(`draw-width:${this.tool}`, 2) };
       if (d.type === "text") {
         // Ask for the note in an in-app dialog, then place it where the user clicked.
         askText("Text note", { label: "Note", placeholder: "e.g. Breakout level", okText: "Add note" }).then((text) => {
@@ -215,6 +241,7 @@ export class Drawings {
 
   onHover(e) {
     const pos = this.local(e);
+    if (this.measure?.awaiting) { const p = this.toPoint(pos); if (p) { this.measure.b = p; this.redraw(); } return; }
     if (this.placing?.awaitingClick) {
       const p = this.toPoint(pos);
       if (p) { this.placing.drawing.points[1] = p; this.redraw(); }
@@ -271,6 +298,7 @@ export class Drawings {
   }
 
   cancel() {
+    if (this.measure) { this.measure = null; this.redraw(); if (this.tool === "measure") this.setTool("cursor"); return; }
     if (this.placing) { this.items = this.items.filter((d) => d !== this.placing.drawing); this.placing = null; this.redraw(); }
     if (this.tool !== "cursor") this.setTool("cursor");
     else this.select(null);
@@ -297,8 +325,8 @@ export class Drawings {
       <button data-f="delete" title="Delete (Del)">🗑</button>`;
     this.floatEl.oninput = (e) => {
       const f = e.target.dataset.f;
-      if (f === "color") d.color = e.target.value;
-      if (f === "width") d.width = +e.target.value;
+      if (f === "color") { d.color = e.target.value; store.set(`draw-color:${d.type}`, d.color); }
+      if (f === "width") { d.width = +e.target.value; store.set(`draw-width:${d.type}`, d.width); }
       this.save(); this.redraw();
     };
     this.floatEl.onclick = (e) => {
@@ -378,6 +406,54 @@ export class Drawings {
     return null;
   }
 
+  endMeasure() {
+    if (this.tool === "measure" && !this.keepTool) this.setTool("cursor");
+    this.redraw();
+  }
+
+  drawMeasure(ctx, w, h, digits) {
+    const v = this.view, m = this.measure;
+    const x1 = v.timeToX(m.a.time), x2 = v.timeToX(m.b.time), y1 = v.priceToY(m.a.price), y2 = v.priceToY(m.b.price);
+    if ([x1, x2, y1, y2].some((q) => q == null)) return;
+    const diff = m.b.price - m.a.price, pct = m.a.price ? diff / m.a.price * 100 : 0, up = diff >= 0;
+    const col = up ? "#2962ff" : "#ef5350", sg = up ? "+" : "−";
+    const la = v.timeToLogical(m.a.time), lb = v.timeToLogical(m.b.time), bars = Math.round(lb - la);
+    const secs = Math.abs(m.b.time - m.a.time);
+    const span = secs < 3600 ? `${Math.round(secs / 60)}m`
+      : secs < 86400 ? `${Math.floor(secs / 3600)}h ${Math.floor(secs % 3600 / 60)}m` : `${Math.round(secs / 86400)}d`;
+    let vol = 0;
+    for (let i = Math.max(0, Math.ceil(Math.min(la, lb))); i <= Math.min(v.candles.length - 1, Math.floor(Math.max(la, lb))); i++) vol += v.candles[i].volume || 0;
+    const lines = [`${sg}${fmtPx(Math.abs(diff), digits)} (${sg}${Math.abs(pct).toFixed(2)}%)`, `${bars} bar${Math.abs(bars) === 1 ? "" : "s"}, ${span}`];
+    if (vol > 0) lines.push(`Vol ${fmtVol(vol, v.meta?.currency)}`);
+    ctx.save();
+    const rx = Math.min(x1, x2), ry = Math.min(y1, y2), rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
+    ctx.globalAlpha = 0.16; ctx.fillStyle = col; ctx.fillRect(rx, ry, rw, rh);
+    ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.5;
+    const arrow = (ax, ay, bx, by) => {
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      if (Math.hypot(bx - ax, by - ay) < 12) return;
+      const t = Math.atan2(by - ay, bx - ax), s = 7;
+      ctx.beginPath(); ctx.moveTo(bx, by);
+      ctx.lineTo(bx - s * Math.cos(t - 0.45), by - s * Math.sin(t - 0.45)); ctx.lineTo(bx - s * Math.cos(t + 0.45), by - s * Math.sin(t + 0.45));
+      ctx.closePath(); ctx.fill();
+    };
+    arrow((x1 + x2) / 2, y1, (x1 + x2) / 2, y2);
+    arrow(x1, (y1 + y2) / 2, x2, (y1 + y2) / 2);
+    ctx.font = "600 12px Inter, sans-serif";
+    const bw = Math.max(...lines.map((t) => ctx.measureText(t).width)) + 20, bh = lines.length * 17 + 10;
+    let by = up ? ry - bh - 8 : ry + rh + 8;
+    if (by < 4) by = ry + rh + 8;
+    if (by + bh > h - 4) by = ry - bh - 8;
+    by = Math.max(4, Math.min(h - bh - 4, by));
+    const bx = Math.max(4, Math.min(w - bw - 4, (x1 + x2) / 2 - bw / 2));
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 6); else ctx.rect(bx, by, bw, bh);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff"; ctx.textAlign = "center";
+    lines.forEach((t, i) => ctx.fillText(t, bx + bw / 2, by + 21 + i * 17));
+    ctx.restore();
+  }
+
   // ---------------- rendering ----------------
 
   draw(ctx, size) {
@@ -397,7 +473,7 @@ export class Drawings {
         const tw = ctx.measureText(text).width + 10;
         ctx.fillStyle = d.color;
         ctx.fillRect(w - tw - 2, y - 9, tw, 18);
-        ctx.fillStyle = "#0f1115";
+        ctx.fillStyle = (() => { const m = /^#?([0-9a-f]{6})$/i.exec(d.color || ""); if (!m) return "#0f1115"; const n = parseInt(m[1], 16), L = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255); return L < 140 ? "#ffffff" : "#0f1115"; })();
         ctx.fillText(text, w - tw + 3, y + 4);
       };
       switch (d.type) {
@@ -446,6 +522,7 @@ export class Drawings {
       }
       ctx.restore();
     }
+    if (this.measure) this.drawMeasure(ctx, w, h, digits);
   }
 }
 

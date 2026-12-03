@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROVIDERS, MARKETS, INTERVALS, marketOf, yahoo, ProviderError } from "./providers.mjs";
 import { runScreen, performance, SCREENER_MARKETS, SECTORS } from "./screener.mjs";
+import { firstPaint } from "./first-paint.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.LINKCHARTS_PORT || process.argv.slice(2).find((a) => /^\d+$/.test(a)) || 5174);
@@ -293,6 +294,14 @@ http.createServer(async (req, res) => {
   const file = path.join(root, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname));
   if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404).end("not found");
+    return;
+  }
+  if (file === path.join(root, "index.html")) {
+    // the page opens in the saved theme from the first frame; if that fails, it is served as it is
+    let html = fs.readFileSync(file, "utf8");
+    try { html = firstPaint(html, fs.readFileSync(path.join(root, "src", "themes.js"), "utf8"), readUserData()); }
+    catch (e) { console.warn("first-paint theme not applied:", e.message); html = html.replace("<!--LC_FIRST_PAINT-->", ""); }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(html);
     return;
   }
   res.writeHead(200, { "Content-Type": types[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });

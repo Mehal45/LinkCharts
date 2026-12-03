@@ -1,0 +1,58 @@
+/* ---- less empty space ---- */
+html footer { display: none !important; }
+html .app { grid-template-rows: 46px 1fr; }
+html body.theme-studio .app { height: calc(100% - 12px); margin: 6px; grid-template-rows: 52px 1fr; border-radius: 20px; }
+html .chart-bar { display: none; }
+html .chart-area { grid-template-rows: 1fr; }
+html header .menu .menu-pop { top: 36px; }
+html body.theme-studio header { gap: 4px; padding: 0 10px; }
+html body.theme-studio header .group button { padding: 4px 7px; }
+html #sourceBadge .pill { display: inline-block; max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+@media (max-width: 1500px) { html header .brand span { display: none; } }
+html body.theme-studio .tools { margin-top: 0; }
+html .body { grid-template-columns: 44px 1fr var(--lc-right-w, 300px) 36px; }
+html body.theme-studio .body { padding: 0 8px 8px; gap: 8px; grid-template-columns: 44px 1fr var(--lc-right-w, 310px) 36px; }
+html .side-tabs button, html body.theme-studio .side-tabs button { width: 32px; height: 32px; border-radius: 10px; }
+html body.theme-studio .details { padding: 12px 14px; }
+
+/* ---- resizable panels ---- */
+html .slot .charts, html .slot .pane { min-width: 0; }  /* lets the chart shrink when a side panel grows */
+html .slot .charts { grid-template-columns: minmax(0, 1fr); }
+html .right { position: relative; grid-template-rows: minmax(120px, 1fr) 8px var(--lc-det-h, auto); }
+html body.theme-studio .right { gap: 0; }
+html .right.lc-sized .details { max-height: none; min-height: 0; }
+html .center { grid-template-rows: 1fr 8px var(--lc-bp-h, 220px); }
+html body.theme-studio .center { gap: 0; grid-template-rows: 1fr 8px var(--lc-bp-h, 220px); }
+html body.bp-collapsed .center, html body.theme-studio.bp-collapsed .center { grid-template-rows: 1fr 8px 44px; }
+html body.bp-collapsed .lc-grip-bp { pointer-events: none; }
+.lc-grip { position: relative; z-index: 15; touch-action: none; }
+.lc-grip::after { content: ""; position: absolute; border-radius: 3px; background: var(--muted); opacity: 0; transition: opacity .15s; }
+.lc-grip:hover::after, body.lc-dragging .lc-grip.on::after { opacity: .45; }
+.lc-grip-x { position: absolute; left: -8px; top: 0; bottom: 0; width: 8px; cursor: col-resize; }
+.lc-grip-x::after { left: 3px; top: 30%; bottom: 30%; width: 2px; }
+.lc-grip-y, .lc-grip-bp { cursor: row-resize; }
+.lc-grip-y::after, .lc-grip-bp::after { top: 3px; left: 30%; right: 30%; height: 2px; }
+body.lc-dragging, body.lc-dragging * { user-select: none !important; }
+body.lc-dragging iframe, body.lc-dragging canvas { pointer-events: none; }
+
+/* ---- header switches ---- */
+#lcDark { font-size: 15px; }
+
+/* ---- Studio Dark ---- */
+html body.theme-studio-dark { --shadow: 0 1px 2px rgba(0,0,0,.35), 0 6px 18px rgba(0,0,0,.30); --shadow-hi: 0 2px 4px rgba(0,0,0,.4), 0 12px 30px rgba(0,0,0,.45);
+  background: #050506; }
+html body.theme-studio-dark .app { box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 24px 60px rgba(0,0,0,.5); }
+html body.theme-studio-dark button.on, html body.theme-studio-dark button.primary, html body.theme-studio-dark .group button.on { color: var(--accent-ink); }
+html body.theme-studio-dark header button:not(.on):not(.primary) { filter: none; }
+html body.theme-studio-dark .leg-study { background: rgba(26,27,31,.85); }
+html body.theme-studio-dark .results, html body.theme-studio-dark .menu-pop, html body.theme-studio-dark .pill-pop { box-shadow: 0 12px 30px rgba(0,0,0,.6); }
+
+/* ---- screener: fold options away ---- */
+html body .sc-star, html body .sc-star:hover, html body .sc-star.on { background: none !important; box-shadow: none !important; transform: none; filter: none; }
+html body .sc-star.on { color: #f5b301 !important; }
+#sc-fold::after { content: "▴ Hide options"; }
+.sc-folded #sc-fold::after { content: "▾ Show options"; }
+#sc-x { display: none; }
+.sc-folded #sc-x { display: inline-block; }
+.screener-view.sc-folded .sc-top, .screener-view.sc-folded .sc-presets, .screener-view.sc-folded .sc-pills { display: none; }
+.screener-view.sc-folded { grid-template-rows: auto 1fr; }

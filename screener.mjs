@@ -126,23 +126,25 @@ async function yahooMarketScreen(req, limit) {
   return { total: first.total, returned: rows.length, currency: market.currency, rows, at: Math.floor(Date.now() / 1000), sectors: SECTORS };
 }
 
-// ---------------- performance (1W/1M/3M/6M/YTD/1Y) from daily candles ----------------
+// ---------------- performance (1W/1M/3M/6M/YTD/1Y/2Y/3Y) from daily candles ----------------
 
 const perfCache = new Map();
 async function perfOne(symbol) {
   const hit = perfCache.get(symbol);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
-  const { candles } = await yahoo.raw(symbol, "1d", "1y");
+  const { candles } = await yahoo.raw(symbol, "1d", "5y");
   const last = candles[candles.length - 1];
   const value = { symbol };
   if (last) {
     const at = (secsAgo) => { const t = last.time - secsAgo; for (let i = candles.length - 1; i >= 0; i--) if (candles[i].time <= t) return candles[i].close; return candles[0].close; };
+    const back = (secsAgo) => (candles[0].time <= last.time - secsAgo + 7 * 86400 ? at(secsAgo) : null); // null when the history is shorter
     const pct = (base) => (base ? ((last.close - base) / base) * 100 : null);
     const yStart = Date.UTC(new Date(last.time * 1000).getUTCFullYear(), 0, 1) / 1000;
     const beforeYear = candles.filter((c) => c.time < yStart).pop(); // last close of the previous year
     Object.assign(value, {
       w1: pct(at(7 * 86400)), m1: pct(at(30 * 86400)), m3: pct(at(91 * 86400)), m6: pct(at(182 * 86400)),
-      ytd: pct(beforeYear?.close ?? candles[0].close), y1: pct(candles[0].close),
+      ytd: pct(beforeYear?.close ?? candles[0].close), y1: pct(back(365 * 86400) ?? candles[0].close),
+      y2: pct(back(730 * 86400)), y3: pct(back(1095 * 86400)),
     });
   }
   perfCache.set(symbol, { at: Date.now(), value });
@@ -151,7 +153,7 @@ async function perfOne(symbol) {
 
 export async function performance(symbols) {
   const out = [];
-  const list = symbols.slice(0, 100);
+  const list = symbols.slice(0, 300);
   for (let i = 0; i < list.length; i += 8) {
     const batch = await Promise.allSettled(list.slice(i, i + 8).map(perfOne));
     batch.forEach((r, j) => out.push(r.status === "fulfilled" ? r.value : { symbol: list[i + j], error: true }));

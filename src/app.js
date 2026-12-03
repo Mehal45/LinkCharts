@@ -138,6 +138,8 @@ class Slot {
     // Clicking anywhere in a chart makes it the active one (without stealing the click).
     this.el.addEventListener("pointerdown", () => setActive(slots.indexOf(this)), true);
     this.el.addEventListener("pointerenter", () => (hoverSlot = this));
+    // 26 Nov 2026: touching, scrolling or clicking the chart cancels a move still waiting for the older bars
+    for (const ev of ["wheel", "pointerdown", "touchstart"]) this.el.addEventListener(ev, () => { this.keepTime = null; }, { capture: true, passive: true });
     this.el.addEventListener("pointerleave", () => { if (hoverSlot === this) { hoverSlot = null; clearSyncedCrosshairs(); } });
     this.legendEl.addEventListener("click", (e) => {
       if (e.target.dataset.remove) removeStudy(this, e.target.dataset.remove);
@@ -161,13 +163,17 @@ class Slot {
     this.errorEl.hidden = true;
     this.tagEl.textContent = ivLabel(this.interval);
     try {
-      const data = await api(`/api/chart?symbol=${encodeURIComponent(this.symbol)}&interval=${this.interval}`);
+      const data = await api(`/api/chart?symbol=${encodeURIComponent(this.symbol)}&interval=${this.interval}${reset && this.keepFull ? "" : "&recent=1"}`);  // newest bars first ; all at once when keeping older dates
       if (token !== this.loadToken) return;
       const off = data.meta.gmtoffset ?? 0; // show the exchange's local time on the axis
       const candles = dedupe(data.candles.map((c) => ({ ...c, time: c.time + off })));
       Object.assign(this, { meta: data.meta, source: data.source, fallback: data.fallback, offset: off });
+      this.view.delayMin = delayOf(data);  // "delayed N min" beside the symbol 
       this.view.offset = off;
       this.view.intraday = this.isIntraday();
+      let keepTr = null;  // where you are right now, just before the new bars are drawn (26 Nov 2026)
+      if (reset && this.keepWanted) { try { keepTr = this.view.candles.length ? this.view.chart.timeScale().getVisibleRange() : null; } catch { keepTr = null; } }
+      if (reset) { this.keepWanted = false; this.keepFull = false; this.keepTime = null; }
       if (!(this.replay.active && this.replay.reload(candles))) {
         this.view.setData(candles, data.meta);
         this.openStream();
@@ -178,6 +184,8 @@ class Slot {
       this.updatedAt = new Date();
       this.loadingEl.hidden = true;
       if (reset) this.view.showTail();
+      if (reset && keepTr) { const ok = keepTimeView(this.view, keepTr); if (!ok && data.partial) this.keepTime = keepTr; }
+      if (data.partial) this.loadRest(token);  // the older bars, in the background
       if (this.isActive()) syncPanels();
     } catch (err) {
       if (token !== this.loadToken) return;
@@ -185,6 +193,27 @@ class Slot {
       this.errorEl.hidden = false;
       this.errorEl.textContent = err.message;
     }
+  }
+
+  /** (see delayOf below the class) */
+  /** The full history after the quick first view (added by the 13 Nov 2026): keeps what you are looking at. */
+  async loadRest(token) {
+    try {
+      const data = await api(`/api/chart?symbol=${encodeURIComponent(this.symbol)}&interval=${this.interval}`);
+      if (token !== this.loadToken || this.replay.state !== "off" || data.meta.symbol !== this.symbol) return;
+      const off = data.meta.gmtoffset ?? 0;
+      const all = dedupe(data.candles.map((c) => ({ ...c, time: c.time + off })));
+      const lastT = all.length ? all[all.length - 1].time : -Infinity;
+      const merged = all.concat(this.view.candles.filter((c) => c.time > lastT));  // live bars that came in meanwhile
+      const r = this.view.chart.timeScale().getVisibleLogicalRange();
+      const added = merged.length - this.view.candles.length;
+      this.view.setData(merged, data.meta, { keepView: true });
+      if (r && added > 0) this.view.setRange({ from: r.from + added, to: r.to + added });
+      if (this.keepTime) { keepTimeView(this.view, this.keepTime); this.keepTime = null; }
+      this.drawings.redraw();
+      alerts.drawLines();
+      trading.drawLines();
+    } catch { /* the quick view stays */ }
   }
 
   /** Periodic refresh for non-streaming sources (keeps zoom; only merges new/changed bars). */
@@ -196,6 +225,8 @@ class Slot {
       if (data.meta.symbol !== this.symbol) return;
       this.view.mergeTail(dedupe(data.candles.map((c) => ({ ...c, time: c.time + (data.meta.gmtoffset ?? 0) }))));
       this.meta = data.meta;
+      this.view.delayMin = delayOf(data);
+      this.view.renderLegend();
       this.afterLiveUpdate();
     } catch { /* keep showing the last good data */ }
   }
@@ -234,13 +265,19 @@ class Slot {
     if (this.replay.state !== "off") this.replay.exit();
     this.symbol = sym;
     this.meta = null;
+    this.keepTime = null; this.keepWanted = false; this.keepFull = false;
     this.drawings.setSymbol(sym);
     this.load({ reset: true });
   }
 
+  /** true when the newest bars are on screen (the quick first load then covers the view) */
+  _atTail() { try { const r = this.view.chart.timeScale().getVisibleLogicalRange(); return !r || r.to >= this.view.candles.length - 3; } catch { return true; } }
+
   setInterval(iv) {
     if (iv === this.interval) return;
     this.interval = iv;
+    this.keepWanted = this.view.candles.length > 0; this.keepTime = null;  // the place is read when the new bars arrive
+    this.keepFull = this.keepWanted && !this._atTail();  // looking at older dates: load everything at once
     this.load({ reset: true });
   }
 
@@ -336,7 +373,7 @@ function renderLayoutMenu() {
       <label><input type="checkbox" data-sync="crosshair" ${state.sync.crosshair ? "checked" : ""}/> Crosshair (same moment in time)</label>
     </div>`;
   const n = LAYOUTS.find((l) => l.id === state.layout)?.n || 1;
-  $("layoutBtn").textContent = n > 1 ? `⊞ ${n} charts` : "⊞ Layout";
+  $("layoutBtn").textContent = n > 1 ? `⊞ ${n}` : "⊞";
 }
 $("layoutBtn").onclick = (e) => { e.stopPropagation(); $("layoutPop").hidden = !$("layoutPop").hidden; };
 $("layoutPop").onclick = (e) => {
@@ -496,7 +533,22 @@ async function loadQuotes() {
 // ---------------- symbol selection & search ----------------
 
 /** Opens a symbol in the active chart (or every chart when symbol sync is on). */
+// Z / X: back and forward through the symbols opened (added by LinkCharts)
+const symHist = { list: [], i: -1, nav: false };
+function histGo(d) {
+  const j = symHist.i + d;
+  if (j < 0 || j >= symHist.list.length) { toast(d < 0 ? "No earlier chart (Z)" : "No later chart (X)"); return; }
+  symHist.i = j; symHist.nav = true;
+  try { selectSymbol(symHist.list[j]); } finally { symHist.nav = false; }
+}
 function selectSymbol(sym) {
+  if (!symHist.nav) {
+    if (!symHist.list.length && active()?.symbol) { symHist.list = [active().symbol]; symHist.i = 0; }
+    if (symHist.list[symHist.i] !== sym) {
+      symHist.list = symHist.list.slice(0, symHist.i + 1).concat(sym).slice(-100);
+      symHist.i = symHist.list.length - 1;
+    }
+  }
   (state.sync.symbol ? slots : [active()]).forEach((s) => s.setSymbol(sym));
   persist();
   watchlists.setCurrent(sym);
@@ -508,9 +560,11 @@ $("search").addEventListener("input", (e) => {
   clearTimeout(searchTimer);
   const q = e.target.value.trim();
   if (!q) { $("results").hidden = true; return; }
+  const mySearch = window.__searchSeq = (window.__searchSeq || 0) + 1;
   searchTimer = setTimeout(async () => {
     try {
       const found = await api(`/api/search?q=${encodeURIComponent(q)}`);
+      if (mySearch !== window.__searchSeq) return;  // a newer search is on its way
       const lq = q.toLowerCase();
       const alias = ALIASES.filter((a) => a.match.startsWith(lq) || lq.startsWith(a.match)).map((a) => ({ symbol: a.symbol, name: a.name, exchange: "", type: "" }));
       const seen = new Set();
@@ -583,6 +637,9 @@ document.addEventListener("keydown", (e) => {
     // Alt+1 … Alt+8 jump to a chart in the layout.
     if (/^[1-8]$/.test(e.key) && slots[+e.key - 1]) { e.preventDefault(); setActive(+e.key - 1); return; }
   }
+  if ((e.key === "z" || e.key === "x" || e.key === "Z" || e.key === "X") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    e.preventDefault(); histGo(e.key.toLowerCase() === "z" ? -1 : 1); return;
+  }
   // Start typing anywhere to search, like TradingView.
   if (/^[a-z0-9^]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) $("search").focus();
 });
@@ -598,3 +655,24 @@ renderSidebar();
 setLayout(state.layout);
 setInterval(loadQuotes, 15000);
 setInterval(() => slots.forEach((s) => s.refresh()), 10000);
+
+// how many minutes behind a chart's source is (13 Nov 2026): only for sources that aren't live, while the market is open
+function delayOf(data) {
+  const m = data.meta || {};
+  if (data.source?.live || !m.marketOpen || !m.marketTime) return 0;
+  return Math.max(0, Math.round((Date.now() / 1000 - m.marketTime) / 60));
+}
+
+// the same stretch of time after a timeframe switch (17 Nov 2026), set as bar positions so the zoom follows the
+// new timeframe; false if this data doesn't reach back that far yet (the older bars come in a moment later)
+function keepTimeView(view, tr) {
+  const c = view.candles;
+  if (!tr || !c.length || tr.to < c[0].time) return false;
+  let a = c.findIndex((x) => x.time >= tr.from), b = c.length - 1;
+  while (b > 0 && c[b].time > tr.to) b--;
+  if (a < 0) a = c.length - 1;
+  if (b - a < 20) a = Math.max(0, b - 20);                 // at least 20 bars on screen
+  if (b - a > 1500) a = b - 1500;                          // and at most 1,500 (day -> 1 min)
+  view.setRange({ from: a - 0.5, to: b + 0.5 });
+  return tr.from >= c[0].time;
+}

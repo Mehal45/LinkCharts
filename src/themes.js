@@ -18,6 +18,12 @@ export const THEMES = [
     chart: { bg: "#f7f7f8", text: "#8e9098", grid: "#eeeef0", up: "#3dba7e", down: "#f2445c", line: "#8b3dff", crosshair: "#2a2a2e" },
   },
   {
+    id: "studio-dark", name: "Studio Dark", group: "Classic", bodyClass: "theme-studio",
+    tagline: "Studio's rounded cards and soft green, in dark — for evenings and long sessions.",
+    vars: { ...base, "--bg": "#111214", "--panel": "#1a1b1f", "--panel2": "#222328", "--panel3": "#2c2d33", "--line": "#26272c", "--text": "#ececf0", "--muted": "#8c8d96", "--up": "#3dba7e", "--down": "#f2445c", "--accent": "#ececf0", "--accent2": "#3dba7e", "--accent-ink": "#111214", "--warn": "#e0a020", "--font": "Outfit, Inter, system-ui, sans-serif", "--radius": "12px", "--menu-bg": "#1a1b1f" },
+    chart: { bg: "#111214", text: "#8c8d96", grid: "#1b1c20", up: "#3dba7e", down: "#f2445c", line: "#a77bff", crosshair: "#9a9ba3" },
+  },
+  {
     id: "midnight", name: "Midnight", group: "Classic",
     tagline: "The classic dark trading desk. Easy on the eyes for long sessions.",
     vars: base,
@@ -99,6 +105,7 @@ export function applyTheme(id) {
   for (const [k, v] of Object.entries(t.vars)) root.style.setProperty(k, v);
   document.body.classList.remove(...THEMES.map((x) => x.bodyClass).filter(Boolean));
   if (t.bodyClass) document.body.classList.add(t.bodyClass);
+  document.body.classList.toggle("theme-studio-dark", t.id === "studio-dark");
   root.dataset.theme = t.id;
   root.style.colorScheme = t.light || ["daylight", "aesthetic", "paper"].includes(t.id) ? "light" : "dark";
   store.set("theme", t.id);

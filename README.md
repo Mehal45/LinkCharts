@@ -6,6 +6,13 @@ A free, open-source, TradingView-style charting app for global markets: India, t
 - **Stock screener** with filters and sortable columns
 - Multiple watchlists and price alerts
 - Bar replay and paper trading, including paper trading inside replay
+- **Studio Dark theme** and a ☾ / ☀ dark-mode switch in the header; LinkCharts opens in your saved theme from the very first frame
+- **Measure tool (📏 or Shift+drag):** points, %, bars, time and volume between two points
+- **Smoother charts:** eased wheel/trackpad zoom, no up-and-down rescaling while dragging sideways, live ticks never interrupt a drag
+- **Switching timeframe keeps the same dates on screen**; **Z / X** go back and forward through the charts you opened
+- **Drag to resize** the watchlist, details and bottom panels (double-click a grip to reset); ↑ / ↓ move through the watchlist
+- **Screener:** Perf 2Y and 3Y columns, a chart view (a grid of small charts with a 1M–5Y range), ☆ to save stocks to a list, fold the options away
+- 12-hour times on the charts, log price scale by default, "delayed N min" when a source sends late prices
 
 No account or API key is needed to start. It uses free data out of the box, and you can add your own provider keys.
 
