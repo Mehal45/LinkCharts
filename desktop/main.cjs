@@ -1,13 +1,16 @@
 // LinkCharts desktop app: runs the local server (server.mjs) inside the app and shows it in a window.
 // No Node.js install or browser needed. Data (API keys, watchlists, drawings…) lives in the user's
 // app-data folder, so it survives updates and reinstalls.
-const { app, BrowserWindow, Menu, shell } = require("electron");
+const { app, BrowserWindow, Menu, shell, safeStorage } = require("electron");
 const path = require("path");
 const net = require("net");
 const { pathToFileURL } = require("url");
 const { setupUpdates } = require("./updater.cjs");
 
-setupUpdates({ repo: "Mehal45/LinkCharts", assets: { win32: /^LinkCharts-Setup-.*\.exe$/i } });
+setupUpdates({
+  repo: "Mehal45/LinkCharts",
+  assets: { win32: /^LinkCharts-Setup-.*\.exe$/i, darwin: process.arch === "arm64" ? /^LinkCharts-.*-mac-arm64\.dmg$/i : /^LinkCharts-.*-mac-x64\.dmg$/i },
+});
 
 const root = path.join(__dirname, "..");
 let win = null;
@@ -30,6 +33,8 @@ async function startServer() {
   const port = await freePort();
   process.env.LINKCHARTS_PORT = String(port);
   process.env.LINKCHARTS_DATA = path.join(app.getPath("userData"), "data");
+  // broker keys and tokens are saved encrypted with the OS keychain (Keychain on macOS, DPAPI on Windows)
+  try { if (safeStorage.isEncryptionAvailable()) globalThis.__lcSafeStorage = safeStorage; } catch { /* stored as plain text */ }
   await import(pathToFileURL(path.join(root, "server.mjs")).href);
   url = `http://127.0.0.1:${port}/`;
   // Wait until it answers.

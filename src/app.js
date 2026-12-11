@@ -2,6 +2,9 @@
 // paper trading and data feeds together. Shared panels always follow the *active* chart.
 import { $, api, esc, store, uid, bus, short, toast, modal } from "./util.js";
 import { INDICATORS, paramLabel, shortLabel } from "./indicators.js";
+import "./addons.js";  // order flow, volume profile, big trades, flow alerts (adds indicators and drawing tools)
+import "./clock.js";   // clock + candle countdown
+import "./eye.js";     // show / hide indicators
 import { ChartView } from "./chart.js";
 import { Drawings, TOOLS, renderDrawToolbar } from "./drawings.js";
 import { Replay } from "./replay.js";
@@ -12,6 +15,7 @@ import { Details } from "./details.js";
 import { Screener } from "./screener.js";
 import { applyTheme, currentTheme, openThemePicker } from "./themes.js";
 import { openSettings } from "./settings.js";
+import { openConnect, brokerStartup } from "./brokers.js";
 import { startUpdates } from "./updates.js";
 
 const INTERVALS = [["1m", "1m"], ["5m", "5m"], ["15m", "15m"], ["30m", "30m"], ["60m", "1H"], ["1d", "1D"], ["1wk", "1W"], ["1mo", "1M"]];
@@ -196,7 +200,7 @@ class Slot {
   }
 
   /** (see delayOf below the class) */
-  /** The full history after the quick first view (added by the 13 Nov 2026): keeps what you are looking at. */
+  /** The full history after the quick first view : keeps what you are looking at. */
   async loadRest(token) {
     try {
       const data = await api(`/api/chart?symbol=${encodeURIComponent(this.symbol)}&interval=${this.interval}`);
@@ -243,21 +247,30 @@ class Slot {
     }
   }
 
-  // Binance kline stream: true real-time candles for crypto.
-  closeStream() { if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } }
+  // Live candles: Binance's kline WebSocket (crypto, gold / silver perpetuals), or the local server's
+  // /api/stream (Server-Sent Events) built from a connected broker's ticks. Both send { k: { t, o, h, l, c, v } }.
+  closeStream() {
+    if (this.ws) { this.ws.onclose = null; this.ws.onerror = null; this.ws.close(); this.ws = null; }
+    clearTimeout(this.wsRetry);
+  }
   openStream() {
     this.closeStream();
     const url = this.source?.stream;
     if (!url || this.replay.state !== "off") return;
     const sym = this.symbol;
-    this.ws = new WebSocket(url);
-    this.ws.onmessage = (ev) => {
-      const k = JSON.parse(ev.data).k;
+    const sse = url.startsWith("/api/");
+    const ws = sse ? new EventSource(url) : new WebSocket(url);
+    this.ws = ws;
+    ws.onmessage = (ev) => {
+      let k;
+      try { k = JSON.parse(ev.data).k; } catch { return; }
       if (!k || sym !== this.symbol || this.replay.state !== "off") return;
-      this.view.mergeTail([{ time: Math.floor(k.t / 1000) + this.offset, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v }]);
+      // V: Binance's taker-buy volume of the bar (exact buy share for the volume tools)
+      this.view.mergeTail([{ time: Math.floor(k.t / 1000) + this.offset, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v, ...(k.V != null ? { tbv: +k.V } : {}) }]);
       this.afterLiveUpdate();
     };
-    this.ws.onclose = () => { if (sym === this.symbol && this.replay.state === "off" && slots.includes(this)) setTimeout(() => this.openStream(), 3000); };
+    const again = () => { if (this.ws === ws && sym === this.symbol && this.replay.state === "off" && slots.includes(this)) { this.closeStream(); this.wsRetry = setTimeout(() => this.openStream(), 3000); } };
+    if (sse) ws.onerror = again; else ws.onclose = again;
   }
 
   setSymbol(sym) {
@@ -437,7 +450,7 @@ function renderHeader() {
   $("symbolBtn").textContent = short(a.symbol);
   const src = a.source;
   $("sourceBadge").innerHTML = src
-    ? `<span class="pill ${src.live && !a.replay.active ? "live" : ""}" title="${esc(a.fallback ? "Fell back: " + a.fallback.join(" · ") : "Data source")}">${src.live && !a.replay.active ? "● LIVE · " : ""}${esc(src.name)}${a.fallback ? " ⚠" : ""}</span>`
+    ? `<span class="pill ${src.live && !a.replay.active ? "live" : "delayed"}" title="${esc(a.fallback ? "Fell back: " + a.fallback.join(" · ") : src.live ? "Real-time data source" : "Not real-time: prices can be several minutes behind (connect a broker or use Binance for live data)")}">${src.live && !a.replay.active ? "● LIVE · " : a.replay.active ? "" : "Delayed · "}${esc(src.name)}${src.beta ? " (beta)" : ""}${a.fallback ? " ⚠" : ""}</span>`
     : "";
   const m = a.meta;
   $("mstatus").innerHTML = m ? `<i class="mk ${m.marketOpen ? "open" : ""}"></i>${m.market === "crypto" ? "24/7" : m.marketOpen ? "Market open" : "Market closed"}` : "";
@@ -461,6 +474,7 @@ $("replayBtn").onclick = () => { const r = active().replay; r.state === "off" ? 
 $("alertBtn").onclick = () => alerts.openDialog();
 $("tradeBtn").onclick = () => trading.openTicket(active().symbol, "buy");
 $("settingsBtn").onclick = () => openSettings();
+$("brokerBtn").onclick = () => openConnect();
 startUpdates();
 $("screenerBtn").onclick = () => (screener.el.hidden ? screener.open() : screener.close());
 $("themeBtn").onclick = () => openThemePicker();
@@ -647,10 +661,16 @@ document.addEventListener("keydown", (e) => {
 // ---------------- boot ----------------
 
 // Theme picker greets first-time visitors only; afterwards it opens from the 🎨 button.
-if (!store.get("theme-seen", false)) {
+const firstRun = !store.get("theme-seen", false);
+if (firstRun) {
   store.set("theme-seen", true);
   setTimeout(() => openThemePicker({ startup: true }), 400);
 }
+// then "Connect a broker" (first run), or a broker's login when its day has ended: after any open dialog closes
+setTimeout(function brokerCheck() {
+  if (document.querySelector(".modal-bg")) return setTimeout(brokerCheck, 800);
+  brokerStartup({ firstRun });
+}, 1500);
 renderSidebar();
 setLayout(state.layout);
 setInterval(loadQuotes, 15000);

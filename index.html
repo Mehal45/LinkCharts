@@ -458,6 +458,18 @@
     .login-box { display: grid; gap: 6px; margin: 8px 0 2px; } .login-box button { justify-self: start; }
     .login-box code.copyable { cursor: copy; background: var(--panel); padding: 1px 5px; border-radius: 4px; user-select: all; }
     .pill.warn { color: var(--warn); border-color: rgba(247,201,72,.5); }
+    .pill.delayed { color: var(--muted); }
+    .bk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 12px 0; }
+    .bk-card { display: grid; gap: 4px; align-content: start; white-space: normal; text-align: left; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: pointer; }
+    .bk-card:hover { border-color: var(--accent); } .bk-card.on { border-color: rgba(34,171,148,.6); }
+    .bk-card b { font-size: 15px; } .bk-card .pill { justify-self: start; }
+    .bk-reason { color: var(--warn); }
+    .bk-back { margin-bottom: 4px; }
+    .bk-steps { margin: 8px 0 10px; padding-left: 20px; line-height: 1.6; } .bk-steps a { color: var(--accent); }
+    .bk-redirect { display: flex; gap: 8px; align-items: center; margin: 6px 0 12px; flex-wrap: wrap; }
+    .bk-redirect code { background: var(--panel); padding: 4px 8px; border-radius: 4px; user-select: all; }
+    .bk-form .row-end { align-items: center; } .bk-msg { flex: 1; }
+    .bk-done { text-align: center; padding: 10px 0; } .bk-done .row-end { justify-content: center; }
     .update-bar { position: fixed; top: 52px; right: 16px; z-index: 900; max-width: min(620px, calc(100vw - 32px)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
       padding: 10px 12px; background: var(--panel3); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.5); font-size: 13px; }
     .update-bar[hidden] { display: none; }
@@ -502,6 +514,7 @@
             <button class="small" id="fitBtn" title="Fit all data">⤢</button>
       <span id="sourceBadge"></span>
       <span class="hstatus" id="mstatus"></span>
+      <button class="icon" id="brokerBtn" title="Connect a broker (live Indian data)">🔌</button>
       <button class="icon" id="settingsBtn" title="Data sources & API keys">⚙</button>
     </header>
 

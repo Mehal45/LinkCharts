@@ -18,15 +18,15 @@ export async function openSettings() {
       ? `<div class="prov on"><div class="prov-head"><b>${esc(p.name)}</b>${status(p)}${p.live ? `<span class="pill live">Live</span>` : ""}</div>
           <div class="muted small">${esc(p.note)}</div><div class="small">Markets: ${markets(p)}</div></div>`
       : `<form class="prov ${p.configured ? "on" : ""}" data-id="${p.id}">
-          <div class="prov-head"><b>${esc(p.name)}</b>${status(p)}</div>
+          <div class="prov-head"><b>${esc(p.name)}</b>${status(p)}${p.beta ? `<span class="pill warn">beta</span>` : ""}${p.live ? `<span class="pill live">Live</span>` : ""}</div>
           <div class="muted small">${esc(p.note)}</div>
           <div class="small">Markets: ${markets(p)}</div>
           ${p.fields.map((f) => `<label class="field"><span>${esc(f.label)}</span>
             <input name="${f.key}" ${f.secret ? 'type="password" autocomplete="off"' : ""} placeholder="${esc(f.placeholder || "")}" value="${esc(f.value)}" /></label>`).join("")}
           ${p.login ? `<div class="login-box small">
             ${p.login.keysSaved ? `<button type="button" data-act="login" class="${p.configured ? "" : "primary"}">${esc(p.login.label)}</button>
-              <span class="muted">${p.configured ? `Logged in${p.login.user ? ` as ${esc(p.login.user)}` : ""} for today.` : "Needed once a day (Zerodha ends logins at 6 AM)."}</span>` : `<span class="muted">Save the API key and secret, then log in.</span>`}
-            <div class="muted">In your Kite app's settings, the <b>Redirect URL</b> must be <code class="copyable" title="Click to copy">${esc(p.login.redirect)}</code></div>
+              <span class="muted">${p.configured ? `Logged in${p.login.user ? ` as ${esc(p.login.user)}` : ""} for today.` : "Needed once a day."}</span>` : `<span class="muted">Save the keys, then log in.</span>`}
+            ${p.login.redirect ? `<div class="muted">In your broker app's settings, the <b>Redirect URL</b> must be <code class="copyable" title="Click to copy">${esc(p.login.redirect)}</code></div>` : ""}
           </div>` : ""}
           <div class="row-end"><span class="test-result small"></span>
             ${p.configured || p.login?.keysSaved ? `${optionalOnly(p) ? "" : `<button type="button" data-act="remove" class="danger">Remove</button>`}` : ""}
@@ -43,7 +43,8 @@ export async function openSettings() {
     body.className = "";
     body.innerHTML = `
       <p class="muted">${data.providers.length} data sources. Free ones work out of the box; add your own keys to use the others
-      (${connected} connected). Keys are saved only on this computer (<code>market-app/data/config.json</code>) and are only ever sent to that provider.</p>
+      (${connected} connected). Keys are saved only on this computer (LinkCharts' data folder; secrets encrypted with the system keychain in the desktop app) and are only ever sent to that provider.
+      Sources marked <b>Live</b> are real-time; the others can be minutes behind.</p>
       <input class="wide-input" id="st-filter" placeholder="Filter providers… (e.g. India, crypto, Alpaca)" autocomplete="off" />
       ${groups.map(([title, list]) => `<h4>${esc(title)} · ${list.length}</h4><div class="prov-grid">${list.map(card).join("")}</div>`).join("")}
       <h4>Which source to use for each market</h4>
@@ -78,7 +79,9 @@ export async function openSettings() {
           // Zerodha's login opens in your browser; after it, Zerodha sends the browser back to LinkCharts,
           // which saves today's token. Meanwhile this dialog watches for it.
           try {
-            const { url } = await api(`/api/providers/${id}/login`, {});
+            const r = await api(`/api/providers/${id}/login`, {});
+            if (r.done) { render(await api("/api/providers")); toast("Connected", "ok"); bus.emit("sources-changed"); return; }
+            const url = r.url;
             window.open(url, "_blank");
             result.textContent = "Log in in your browser — this updates by itself when you're done.";
             result.className = "test-result small muted";
@@ -89,7 +92,7 @@ export async function openSettings() {
               if (data?.providers.find((x) => x.id === id)?.configured) {
                 clearInterval(poll);
                 render(data);
-                toast("Connected to Zerodha", "ok");
+                toast("Connected", "ok");
                 bus.emit("sources-changed");
               }
             }, 2500);

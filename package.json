@@ -1,8 +1,8 @@
 {
   "name": "linkcharts",
   "productName": "LinkCharts",
-  "version": "1.4.0",
-  "description": "Free TradingView-style charting for global markets: drawing tools, 20+ indicators, screener, watchlists, alerts, bar replay and paper trading.",
+  "version": "1.5.0",
+  "description": "Free TradingView-style charting: real-time crypto, gold and silver (Binance), live Indian data from your own broker (Zerodha, Upstox, Dhan, Angel One), order flow, volume profile, drawing tools, screener, alerts, replay and paper trading.",
   "author": "Mehal45",
   "homepage": "https://github.com/Mehal45/LinkCharts",
   "license": "MIT",
@@ -13,10 +13,12 @@
     "start": "node server.mjs --open",
     "serve": "node server.mjs",
     "app": "electron .",
-    "dist:win": "electron-builder --win --publish never"
+    "test": "node --test \"tests/*.test.mjs\"",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "devDependencies": {
     "electron": "44.9.0",
@@ -58,6 +60,26 @@
       "createStartMenuShortcut": true,
       "shortcutName": "LinkCharts",
       "artifactName": "LinkCharts-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.finance",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "artifactName": "LinkCharts-${version}-mac-${arch}.${ext}",
+      "title": "LinkCharts ${version}"
     }
   }
 }

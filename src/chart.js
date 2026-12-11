@@ -45,6 +45,11 @@ export class ChartView {
       this._legendSoon();  // once per frame at most (19 Nov 2026)
       const price = p?.point ? this.price?.coordinateToPrice(p.point.y) : null;
       bus.emit("crosshair", { time: p?.time ?? null, price, view: this, point: p?.point ?? null });
+      // with a pane under the chart the main time axis is hidden: move the panes' crosshair too, so the bottom axis shows the time
+      for (const pane of this.panes.values()) {
+        const ser = pane.series?.[0] || null;
+        try { if (p?.time != null && ser) pane.chart.setCrosshairPosition(0, p.time, ser); else pane.chart.clearCrosshairPosition(); } catch { /* pane gone */ }
+      }
     });
     this._syncing = false;
     this._subscribeSync(this.chart);
@@ -321,7 +326,7 @@ export class ChartView {
       this.panes.set(s.id, { el, chart, series: [] });
     }
     paneStudies.forEach((s) => this.chartsEl.appendChild(this.panes.get(s.id).el));
-    this.chartsEl.style.gridTemplateRows = ["1fr", ...paneStudies.map(() => "120px")].join(" ");
+    this.chartsEl.style.gridTemplateRows = ["1fr", ...paneStudies.map((s) => (s.type === "orderflow" ? "170px" : "120px"))].join(" ");
     const last = paneStudies[paneStudies.length - 1];
     this.chart.applyOptions({ timeScale: { visible: !last } });
     paneStudies.forEach((s) => this.panes.get(s.id).chart.applyOptions({ timeScale: { visible: s === last } }));
@@ -334,7 +339,7 @@ export class ChartView {
       if (!def?.compute) continue;
       if (def.kind === "overlay" && s.type === "vwap" && !this.intraday) { this._setOverlay(s, { lines: [] }); continue; }
       let out;
-      try { out = def.compute(this.candles, s.params); } catch { out = { lines: [] }; }
+      try { out = def.compute(this.candles, s.params, this); } catch { out = { lines: [] }; }
       if (def.kind === "overlay") this._setOverlay(s, out);
       else this._setPane(s, out);
     }
@@ -344,10 +349,17 @@ export class ChartView {
 
   _makeLine(chart, line, inPane) {
     if (line.type === "histogram") return chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+    if (line.scale) {  // a line on its own hidden scale (e.g. cumulative delta, book imbalance)
+      const ls = chart.addLineSeries({ color: line.color, lineWidth: line.width ?? 1.5, lineStyle: line.style ?? 0, priceScaleId: line.scale,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        ...(line.range ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: line.range[0], maxValue: line.range[1] } }) } : {}) });
+      chart.priceScale(line.scale).applyOptions({ visible: false, scaleMargins: { top: 0.08, bottom: 0.08 } });
+      return ls;
+    }
     return chart.addLineSeries({
       color: line.color, lineWidth: line.width ?? 1.5, lineStyle: line.style ?? 0,
       lineVisible: line.type !== "dots", pointMarkersVisible: line.type === "dots", pointMarkersRadius: 1.5,
-      priceLineVisible: false, lastValueVisible: inPane, crosshairMarkerVisible: false,
+      priceLineVisible: false, lastValueVisible: inPane && !line.quiet, crosshairMarkerVisible: false,
     });
   }
 
@@ -456,5 +468,11 @@ export class ChartView {
   xToTime(x) { const l = this.chart.timeScale().coordinateToLogical(x); return l == null ? null : this.logicalToTime(l); }
   priceToY(p) { return this.price.priceToCoordinate(p); }
   yToPrice(y) { return this.price.coordinateToPrice(y); }
-  paneWidth() { return this.chart.timeScale().width(); }
+  // with a pane under the chart the main time axis is hidden and timeScale().width() reads 0: use the plot's real width
+  paneWidth() {
+    const w = this.chart.timeScale().width();
+    if (w) return w;
+    const ps = (id) => { try { return this.chart.priceScale(id).width() || 0; } catch { return 0; } };
+    return Math.max(0, this.mainPane.clientWidth - ps("right") - ps("left"));
+  }
 }

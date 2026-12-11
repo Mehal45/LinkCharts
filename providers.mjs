@@ -12,6 +12,8 @@ export const INTERVALS = ["1m", "5m", "15m", "30m", "60m", "1d", "1wk", "1mo"];
 const SECONDS = { "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "1d": 86400, "1wk": 604800, "1mo": 2592000 };
 
 export function marketOf(symbol) {
+  if (/^(XAUUSD|XAGUSD)$/.test(symbol) || /^[A-Z0-9]{2,15}USDT\.P$/.test(symbol)) return "crypto";  // Binance USDT perpetuals
+  if (/-FUT\.(NFO|BFO|MCX)$/.test(symbol) || symbol === "^INDIAVIX") return "india";
   if (/\.(NS|BO)$/.test(symbol) || /^\^(NSE|BSE|CNX|NIFTY)/.test(symbol) || symbol === "^BSESN") return "india";
   if (/^[A-Z0-9]{2,12}-(USD|USDT|EUR|INR|GBP|BTC|ETH)$/.test(symbol)) return "crypto";
   if (/=X$/.test(symbol)) return "forex";
@@ -111,14 +113,14 @@ export function binanceSymbol(symbol) {
   return m[1] + (m[2] === "USD" ? "USDT" : m[2]); // USD pairs map to USDT (≈1:1)
 }
 export const binance = {
-  id: "binance", name: "Binance", builtIn: true, markets: ["crypto"], live: true,
-  note: "Free, no key. Real-time crypto candles over WebSocket. USD pairs use USDT.",
+  id: "binance", name: "Binance spot", builtIn: true, markets: ["crypto"], live: true,
+  note: "Free, no key. Real-time crypto candles over WebSocket. USD pairs use USDT (BTC-USD = BTCUSDT). Live order flow from every trade.",
   supports: (symbol) => binanceSymbol(symbol) != null,
   async candles(symbol, interval) {
     const pair = binanceSymbol(symbol);
     if (!pair) throw new ProviderError("Not a Binance pair", 400);
     const rows = await getJson(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${BINANCE_IV[interval]}&limit=1000`);
-    return rows.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
+    return rows.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5], tbv: +k[9] }));  // tbv: taker-buy volume
   },
   stream: (symbol, interval) => {
     const pair = binanceSymbol(symbol);
@@ -221,7 +223,7 @@ export const polygon = {
 // Order here is the order shown in Settings: free built-ins first, then Indian brokers, then global APIs.
 export const PROVIDERS = {
   yahoo, binance, ...pick(EXTRA_PROVIDERS, "coinbase", "kraken", "upstox", "coingecko"),
-  fyers, ...pick(EXTRA_PROVIDERS, "kite"),
+  fyers,
   twelvedata, polygon, ...pick(EXTRA_PROVIDERS, "alpaca", "tiingo", "fmp", "eodhd", "marketstack", "alphavantage", "tradier"),
 };
 function pick(obj, ...keys) { return Object.fromEntries(keys.map((k) => [k, obj[k]])); }

@@ -1,10 +1,8 @@
 // Additional market-data providers. Same contract as providers.mjs:
 // candles(symbol, interval, cfg) → [{ time (unix s, UTC), open, high, low, close, volume }] sorted ascending.
-import zlib from "node:zlib";
-import { promisify } from "node:util";
 import { getJson, getText, ProviderError } from "./providers.mjs";
+import { upstoxlive, isIndia } from "./brokers.mjs";
 
-const gunzip = promisify(zlib.gunzip);
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
 const isoDate = (unix) => new Date(unix * 1000).toISOString().slice(0, 10);
@@ -67,13 +65,6 @@ function parse(symbol) {
   return { kind: "other", base: symbol };
 }
 
-const INDIA_INDEX = {
-  "^NSEI": { upstox: "NSE_INDEX|Nifty 50", kite: 256265 },
-  "^NSEBANK": { upstox: "NSE_INDEX|Nifty Bank", kite: 260105 },
-  "^CNXIT": { upstox: "NSE_INDEX|Nifty IT", kite: 259849 },
-  "^BSESN": { upstox: "BSE_INDEX|SENSEX", kite: 265 },
-};
-
 // ======================================================================
 // FREE (no key)
 // ======================================================================
@@ -125,51 +116,13 @@ export const kraken = {
 };
 
 // ---------------- Upstox (public historical API, India) ----------------
-// Historical + intraday candles don't need a login. Symbols map to Upstox instrument keys via
-// their public instrument list (cached for a day).
-let upstoxMap = null; // { at, map: Map("NSE:RELIANCE" → "NSE_EQ|INE002A01018") }
-async function upstoxKey(symbol) {
-  if (INDIA_INDEX[symbol]) return INDIA_INDEX[symbol].upstox;
-  const p = parse(symbol);
-  if (p.kind !== "india") return null;
-  if (!upstoxMap || Date.now() - upstoxMap.at > DAY * 1000) {
-    const map = new Map();
-    for (const ex of ["NSE", "BSE"]) {
-      const res = await getText(`https://assets.upstox.com/market-quote/instruments/exchange/${ex}.json.gz`);
-      const rows = JSON.parse((await gunzip(Buffer.from(await res.arrayBuffer()))).toString("utf8"));
-      for (const r of rows) if (r.segment === `${ex}_EQ`) map.set(`${ex}:${r.trading_symbol}`, r.instrument_key);
-    }
-    upstoxMap = { at: Date.now(), map };
-  }
-  return upstoxMap.map.get(`${p.exchange}:${p.base}`) || null;
-}
-const UPX_UNIT = { "1m": ["minutes", 1], "5m": ["minutes", 5], "15m": ["minutes", 15], "30m": ["minutes", 30], "60m": ["hours", 1], "1d": ["days", 1], "1wk": ["weeks", 1], "1mo": ["months", 1] };
-const UPX_SPAN = { "1m": 7, "5m": 30, "15m": 30, "30m": 90, "60m": 90, "1d": 730, "1wk": 3650, "1mo": 3650 };
+// Historical + intraday candles don't need a login: stocks, indices and the nearest futures (NIFTY-FUT.NFO ...).
+// The instrument lookup (Upstox's public instrument list, cached for a day) lives in brokers.mjs.
 export const upstox = {
   id: "upstox", name: "Upstox (public history)", builtIn: true, markets: ["india"], live: false,
-  note: "Free, no key. Broker-grade NSE/BSE candles (incl. today's intraday) from Upstox's public historical API. First use downloads Upstox's symbol list (~4 MB).",
-  supports: (symbol) => !!INDIA_INDEX[symbol] || parse(symbol).kind === "india",
-  async candles(symbol, interval) {
-    const key = await upstoxKey(symbol);
-    if (!key) throw new ProviderError("Symbol not found in Upstox's instrument list", 404);
-    const [unit, n] = UPX_UNIT[interval];
-    const k = encodeURIComponent(key);
-    const to = isoDate(now()), from = isoDate(now() - UPX_SPAN[interval] * DAY);
-    const hist = await getJson(`https://api.upstox.com/v3/historical-candle/${k}/${unit}/${n}/${to}/${from}`);
-    let rows = hist?.data?.candles || [];
-    if (["minutes", "hours", "days"].includes(unit)) {
-      // Today's bars live in a separate intraday endpoint.
-      try {
-        const intra = await getJson(`https://api.upstox.com/v3/historical-candle/intraday/${k}/${unit}/${n}`);
-        rows = rows.concat(intra?.data?.candles || []);
-      } catch { /* market closed or holiday */ }
-    }
-    const seen = new Set();
-    // Daily+ bars are stamped local midnight ("…T00:00:00+05:30"); keep the calendar date, not the UTC instant.
-    const daily = !["minutes", "hours"].includes(unit);
-    return sortAsc(rows.map(([t, o, h, l, c, v]) => ({ time: daily ? toUnix(t.slice(0, 10)) : toUnix(t), open: o, high: h, low: l, close: c, volume: v })))
-      .filter((c) => !seen.has(c.time) && seen.add(c.time));
-  },
+  note: "Free, no key. NSE / BSE / F&O / MCX candles (incl. today's intraday, refreshed every 10 s) from Upstox's public historical API. Not tick-by-tick: connect a broker for real-time. First use downloads Upstox's symbol list.",
+  supports: (symbol) => isIndia(symbol),
+  candles: (symbol, interval) => upstoxlive.candles(symbol, interval, {}),
 };
 
 // ---------------- CoinGecko (optional demo key) ----------------
@@ -208,73 +161,7 @@ export const coingecko = {
 // INDIAN BROKERS
 // ======================================================================
 
-// ---------------- Zerodha Kite Connect ----------------
-let kiteInstruments = null; // { at, map: Map("NSE:RELIANCE" → token) }
-async function kiteToken(symbol) {
-  if (INDIA_INDEX[symbol]) return INDIA_INDEX[symbol].kite;
-  const p = parse(symbol);
-  if (p.kind !== "india") return null;
-  if (!kiteInstruments || Date.now() - kiteInstruments.at > DAY * 1000) {
-    const map = new Map();
-    for (const ex of ["NSE", "BSE"]) {
-      const csv = await (await getText(`https://api.kite.trade/instruments/${ex}`)).text();
-      for (const line of csv.split("\n").slice(1)) {
-        const [token, , tradingsymbol] = line.split(",");
-        if (token && tradingsymbol) map.set(`${ex}:${tradingsymbol}`, +token);
-      }
-    }
-    kiteInstruments = { at: Date.now(), map };
-  }
-  return kiteInstruments.map.get(`${p.exchange}:${p.base}`) || null;
-}
-const KITE_IV = { "1m": "minute", "5m": "5minute", "15m": "15minute", "30m": "30minute", "60m": "60minute", "1d": "day", "1wk": "day", "1mo": "day" };
-const KITE_SPAN = { "1m": 30, "5m": 90, "15m": 180, "30m": 180, "60m": 365, "1d": 1800, "1wk": 1800, "1mo": 1800 };
-/** Kite's access tokens stop working at 6 AM India time every day. */
-function lastKiteReset() {
-  const ist = Date.now() + 19800e3;
-  let reset = Math.floor(ist / 864e5) * 864e5 + 6 * 3600e3;
-  if (reset > ist) reset -= 864e5;
-  return reset - 19800e3;
-}
-export const kite = {
-  id: "kite", name: "Zerodha Kite Connect", markets: ["india"], live: false,
-  note: "Needs a Kite Connect app (developers.kite.trade) with the historical data add-on. Save its API key and secret, then click Log in with Zerodha — once a day, because Zerodha ends every login at 6 AM.",
-  fields: [
-    { key: "apiKey", label: "API key", placeholder: "Your Kite app's api_key" },
-    { key: "apiSecret", label: "API secret", placeholder: "Your Kite app's api_secret", secret: true },
-  ],
-  // The access token comes from logging in (see /api/kite/callback in server.mjs), not from a field.
-  login: { label: "Log in with Zerodha", url: (cfg) => `https://kite.zerodha.com/connect/login?v=3&api_key=${encodeURIComponent(cfg.apiKey)}` },
-  ready: (cfg) => !!cfg?.accessToken && (cfg.tokenAt || 0) > lastKiteReset(),
-  /** Swaps the one-time request_token from the login for today's access token. */
-  async session(cfg, requestToken) {
-    const { createHash } = await import("node:crypto");
-    const checksum = createHash("sha256").update(cfg.apiKey + requestToken + cfg.apiSecret).digest("hex");
-    const r = await fetch("https://api.kite.trade/session/token", {
-      method: "POST",
-      headers: { "X-Kite-Version": "3", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ api_key: cfg.apiKey, request_token: requestToken, checksum }),
-    });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok || !body.data?.access_token) throw new ProviderError(body.message || `Zerodha answered ${r.status}`, 400);
-    return { accessToken: body.data.access_token, tokenAt: Date.now(), user: body.data.user_name || body.data.user_id || "" };
-  },
-  testSymbol: "RELIANCE.NS",
-  supports: (symbol) => !!INDIA_INDEX[symbol] || parse(symbol).kind === "india",
-  async candles(symbol, interval, cfg) {
-    const token = await kiteToken(symbol);
-    if (!token) throw new ProviderError("Symbol not in Kite's instrument list", 404);
-    const fmt = (u) => new Date((u + 19800) * 1000).toISOString().slice(0, 19).replace("T", "+");
-    const to = now(), from = to - KITE_SPAN[interval] * DAY;
-    if (!kite.ready(cfg)) throw new ProviderError("Zerodha login has expired — click Log in with Zerodha (⚙)", 401);
-    const body = await getJson(`https://api.kite.trade/instruments/historical/${token}/${KITE_IV[interval]}?from=${fmt(from)}&to=${fmt(to)}`, {
-      headers: { "X-Kite-Version": "3", Authorization: `token ${cfg.apiKey}:${cfg.accessToken}` },
-    });
-    const daily = KITE_IV[interval] === "day"; // day candles are stamped local midnight: keep the calendar date
-    const asc = sortAsc((body.data?.candles || []).map(([t, o, h, l, c, v]) => ({ time: daily ? toUnix(t.slice(0, 10)) : toUnix(t), open: o, high: h, low: l, close: c, volume: v })));
-    return interval === "1wk" || interval === "1mo" ? resample(asc, interval) : asc;
-  },
-};
+// Zerodha, Upstox (with your login), Dhan and Angel One: see brokers.mjs (live ticks + history).
 
 // ======================================================================
 // GLOBAL DATA APIS (your own key)
@@ -502,4 +389,4 @@ export const tradier = {
   },
 };
 
-export const EXTRA_PROVIDERS = { coinbase, kraken, upstox, coingecko, kite, alphavantage, tiingo, fmp, eodhd, marketstack, alpaca, tradier };
+export const EXTRA_PROVIDERS = { coinbase, kraken, upstox, coingecko, alphavantage, tiingo, fmp, eodhd, marketstack, alpaca, tradier };

@@ -334,9 +334,9 @@ export const INDICATORS = {
   },
 };
 
-export const paramLabel = (k) => ({ period: "Length", mult: "Multiplier", fast: "Fast", slow: "Slow", signal: "Signal", k: "%K", d: "%D", smooth: "Smooth", rsi: "RSI length", stoch: "Stoch length", conv: "Conversion", base: "Base", span: "Span B" })[k] || k;
+export const paramLabel = (k) => ({ period: "Length", mult: "Multiplier", fast: "Fast", slow: "Slow", signal: "Signal", k: "%K", d: "%D", smooth: "Smooth", rsi: "RSI length", stoch: "Stoch length", conv: "Conversion", base: "Base", span: "Span B", ofn: "Candles for who is winning", rows: "Rows", width: "Max bar width %", va: "Value area %", bbmode: "Mode: 1 bubbles, 2 candle score", bbx: "Min trade size x (higher = fewer bubbles)", bbmax: "Max bubble size px", bbcap: "Most bubbles per candle per side (0 = no limit)", pwt: "Mode 2: min power (higher = fewer circles)", pwmax: "Mode 2: max circle size px" })[k] || k;
 export const shortLabel = (id, params) => {
   const p = Object.values(params || {});
-  const name = { vol: "Volume", sma: "SMA", ema: "EMA", wma: "WMA", hma: "HMA", bb: "BB", keltner: "KC", donchian: "DC", supertrend: "ST", psar: "SAR", ichimoku: "Ichimoku", rsi: "RSI", macd: "MACD", stoch: "Stoch", stochrsi: "StochRSI", cci: "CCI", willr: "%R", roc: "ROC", atr: "ATR", adx: "ADX", obv: "OBV", mfi: "MFI", vwap: "VWAP" }[id] || id;
+  const name = { orderflow: "Order flow", vprofile: "Vol profile", bspower: "Big trades", vol: "Volume", sma: "SMA", ema: "EMA", wma: "WMA", hma: "HMA", bb: "BB", keltner: "KC", donchian: "DC", supertrend: "ST", psar: "SAR", ichimoku: "Ichimoku", rsi: "RSI", macd: "MACD", stoch: "Stoch", stochrsi: "StochRSI", cci: "CCI", willr: "%R", roc: "ROC", atr: "ATR", adx: "ADX", obv: "OBV", mfi: "MFI", vwap: "VWAP" }[id] || id;
   return p.length ? `${name} ${p.join(" ")}` : name;
 };

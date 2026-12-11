@@ -2,6 +2,14 @@
 
 A free, open-source, TradingView-style charting app for global markets: India, the US, other world exchanges, crypto, forex and commodities.
 
+**New in 1.5:**
+- **Free real-time data, no account:** crypto from Binance (spot), and **gold and silver (XAUUSD / XAGUSD)** plus any coin's perpetual (e.g. `SOLUSDT.P`) through **Binance USDT perpetuals**. Every chart says **● LIVE** or **Delayed**.
+- **Live Indian data from your own broker:** 🔌 **Connect a broker** walks you through Zerodha, Upstox, Dhan or Angel One step by step (links, the exact redirect URL with a Copy button, one-click daily login). NSE, BSE, F&O and MCX, including the nearest futures (`NIFTY-FUT.NFO`, `CRUDEOIL-FUT.MCX`).
+- **Order flow tools:** an Order flow pane (live buy/sell volume, order-book imbalance, liquidity), **big-trade bubbles**, **absorption arrows**, volume-dimmed candles, a **two-tone volume profile** with POC, a **Volume profile box** drawing tool, impulse profile with low-volume nodes, previous day levels and balance breakouts. Buy/sell is **exact** on Binance (every trade's aggressor side) and estimated from the bid/ask on broker ticks.
+- **⚡ Level alerts:** price at a level *plus* a big trade or absorption there, with an optional phone push (e.g. an ntfy topic you choose).
+- **Eye buttons** to show / hide each indicator (or all), a **live clock and candle countdown** on every chart.
+- **macOS app** (Apple Silicon and Intel) next to the Windows installer.
+
 - Drawing tools and 20+ indicators
 - **Stock screener** with filters and sortable columns
 - Multiple watchlists and price alerts
@@ -30,13 +38,25 @@ No Node.js, browser or black window needed.
 
 **Updates:** LinkCharts 1.2 and newer update themselves. When a new version is out a bar appears: click **Update now**, then **Restart & update**. It installs the new version and opens again, and your data stays. Check by hand (or turn the automatic check off) in **⚙ › App updates**. Coming from 1.1? Install 1.2 once from the release page.
 
-### Mac, Linux, or running from the source
+### macOS: download the app
+
+1. Go to the **[latest release](https://github.com/Mehal45/LinkCharts/releases/latest)** and download **`LinkCharts-…-mac-arm64.dmg`** for Apple Silicon (M1 and newer) or **`LinkCharts-…-mac-x64.dmg`** for Intel Macs. (Not sure? Apple menu → About This Mac: "Chip: Apple M…" = arm64.)
+2. Open the .dmg and drag **LinkCharts** into **Applications**.
+3. The app isn't notarized by Apple yet, so the first time: open **Applications**, **right-click LinkCharts → Open**, then click **Open** again. After that it opens normally.
+4. If macOS says *"LinkCharts is damaged and can't be opened"*, open **Terminal** and run this once, then open the app again:
+   ```bash
+   xattr -cr /Applications/LinkCharts.app
+   ```
+
+**Updates on Mac:** when a new version is out, LinkCharts shows it and opens the download; install it the same way (your data stays).
+
+### Linux, or running from the source
 
 It takes about 5 minutes. No account, API key or coding is needed.
 
 ### Step 1: Install Node.js (one time only)
 
-1. Go to **[nodejs.org](https://nodejs.org)** and download the **LTS** version.
+1. Go to **[nodejs.org](https://nodejs.org)** and download the **LTS** version (Node.js 22 or newer).
 2. Open the downloaded file and click **Next** through the installer, keeping the default options.
 
 ### Step 2: Download LinkCharts
@@ -79,31 +99,59 @@ npm start          # starts the server and opens the browser
 npm run serve      # starts the server only
 ```
 
-There are no dependencies to install and no build step.
+There are no dependencies to install and no build step (Node.js 22+; it uses Node's built-in WebSocket). `npm test` runs the tests (broker message decoders, TOTP, order-flow maths and the broker logins against fake local servers).
 
 The server only listens on your own computer (127.0.0.1), because it can store your API keys. Each person runs their own copy.
 
 ## Data sources
 
-17 sources: 6 work with no key, and 11 use your own account or API key. Add keys in **⚙ → Data sources & API keys**. Each provider has its own fields (some need two values, such as an app ID and token), and a **Test** button checks the key.
+Add keys in **⚙ → Data sources & API keys**, or connect an Indian broker with **🔌**. Each provider has its own fields, and a **Test** button checks the key.
+
+### Real-time vs delayed
+
+The source badge on every chart says which one you are looking at: **● LIVE · source** (real-time, updates many times a second) or **Delayed · source** (polled every 10 seconds; Yahoo can be 15+ minutes behind for some exchanges).
+
+| Data | Real-time? | Source |
+|---|---|---|
+| Crypto (`BTC-USD`, `ETH-USD`, …) | **Yes, free, no account** | Binance spot (USD pairs are USDT pairs) |
+| Gold / silver (`XAUUSD`, `XAGUSD`) | **Yes, free, no account** | **Binance USDT perpetuals** (XAUUSDT / XAGUSDT). These are perpetual futures priced in USDT: they track spot gold and silver closely but are not the spot price itself |
+| Other perpetuals (`SOLUSDT.P`, `AAPLUSDT.P`, …) | **Yes, free** | Binance USDT perpetuals |
+| India: NSE / BSE stocks, indices, F&O, MCX | **Yes, with your broker** | Zerodha, Upstox, Dhan or Angel One (see below) |
+| India without a broker | Delayed | Yahoo (stocks, indices) and Upstox public history (stocks, indices and futures: refreshed every 10 s, not tick by tick) |
+| US, world, forex, commodities | Delayed | Yahoo, or your own API key below |
+
+**Order flow** (Order flow pane, bubbles, absorption, the volume profile's buy/sell split) is collected live on your computer: from every Binance trade, with the **exact** aggressor side, or from your broker's ticks (side estimated from the bid/ask, as charting platforms do). It starts when you open a chart, fills in today's earlier minutes from Binance's 1-minute candles, and is kept for the day in the data folder. Indices have no volume: their order flow comes from their nearest future when a broker is connected.
 
 ### Free (no key)
 
 | Source | Covers | Notes |
 |---|---|---|
 | Yahoo Finance | India, US, world stocks & indices, forex, futures, crypto | Default for most markets; unofficial and usually delayed |
-| Binance | Crypto | **Real-time** over WebSocket (USD pairs map to USDT) |
+| Binance spot | Crypto | **Real-time** over WebSocket (USD pairs map to USDT), live order flow |
+| Binance USDT perpetuals | XAUUSD, XAGUSD, any `PAIR.P` | **Real-time**, live order flow |
 | Coinbase Exchange | Crypto (USD/EUR/GBP) | Public candles |
 | Kraken | Crypto | Public candles, ~720 bars per interval |
-| Upstox (public history) | India (NSE/BSE stocks, NIFTY/SENSEX indices) | Broker-grade candles, including today's intraday, with no login |
+| Upstox (public history) | India: NSE/BSE stocks, indices, nearest futures (NFO, BFO, MCX) | Broker-grade candles, including today's intraday, with no login |
 | CoinGecko | Thousands of coins | Works keyless; an optional free Demo key raises the limit. Intraday wicks are approximate |
 
-### Indian brokers (your account)
+### Indian brokers: live data from your own account
 
-| Source | You enter | Notes |
-|---|---|---|
-| Fyers API v3 | App ID + access token | Token expires daily |
-| Zerodha Kite Connect | API key + API secret, then **Log in with Zerodha** | Needs the historical-data add-on. In your Kite app set the Redirect URL to `http://127.0.0.1:5174/api/kite/callback`. Log in once a day (Zerodha ends logins at 6 AM) |
+Click **🔌** in the top bar (it also opens on the first start; **Skip** keeps the free data). Pick your broker and follow the steps on screen. Your keys and tokens are stored **only on your computer**, in LinkCharts' data folder (in the desktop app, secrets are encrypted with the system keychain: Keychain on macOS, DPAPI on Windows), and are only ever sent to that broker. LinkCharts only reads market data: it never places orders.
+
+The login comes back to LinkCharts on your own computer at `http://127.0.0.1:5174/api/<broker>/callback`; that is the **Redirect URL** you paste into your broker's app settings (the connect screen shows it with a Copy button).
+
+| Broker | What you need | Daily login | Status |
+|---|---|---|---|
+| **Zerodha Kite Connect** | A Kite Connect app at [developers.kite.trade](https://developers.kite.trade/apps) (₹500/month, includes live data and history; the free Personal plan has no market data). Redirect URL `http://127.0.0.1:5174/api/kite/callback`. Save the API key + secret, then **Log in with Zerodha** | Once a day (Zerodha ends logins at 6 AM). When it has run out, LinkCharts opens the login by itself on start | Login tested against a local fake server; feed decoder unit-tested |
+| **Upstox** | An app at [account.upstox.com/developer/apps](https://account.upstox.com/developer/apps) with Redirect URL `http://127.0.0.1:5174/api/upstoxlive/callback`. Save the API key + secret, then **Log in with Upstox** | Once a day (ends 3:30 AM) | **Beta** |
+| **Dhan** | Dhan's Data APIs (₹499/month). Quickest: generate an access token at [web.dhan.co](https://web.dhan.co) (DhanHQ Trading APIs) and paste it with your client ID (valid 24 hours). Or save an API key + secret with Redirect URL `http://127.0.0.1:5174/api/dhan/callback` and use **Log in with Dhan** | Every 24 hours | **Beta** |
+| **Angel One SmartAPI** | A SmartAPI app ([smartapi.angelone.in](https://smartapi.angelone.in/create)), your client code, login PIN and your TOTP key ([enable TOTP](https://smartapi.angelone.in/enable-totp)). No browser page: LinkCharts makes the 6-digit code itself | Automatic: logs in again by itself each day | **Beta** |
+
+**Honest status:** no real broker account was available while building this, so none of the four has been tried with a live login yet. Zerodha's flow follows Kite Connect v3 exactly and is tested end to end against a local fake server; Upstox, Dhan and Angel One are built from their current documentation and marked **beta**. Every broker's tick decoder is unit-tested with packets built to its documented format. If one misbehaves, please open an issue.
+
+Symbols: stocks as `RELIANCE.NS` / `RELIANCE.BO`, indices as `^NSEI`, `^NSEBANK`, `^BSESN`, nearest futures as `NIFTY-FUT.NFO`, `BANKNIFTY-FUT.NFO`, `SENSEX-FUT.BFO`, `CRUDEOIL-FUT.MCX`, `RELIANCE-FUT.NFO`.
+
+Fyers (App ID + access token, pasted daily) is still in ⚙ for history.
 
 ### Global data APIs (your key)
 
@@ -133,6 +181,7 @@ The server only listens on your own computer (127.0.0.1), because it can store y
   - Tools: trend line, ray, extended line, horizontal line and ray, vertical line, rectangle, Fibonacci retracement and text.
   - Editing: select, drag, recolour, clone or delete; a magnet snaps to open/high/low/close.
   - Drawings are saved per symbol. A selected horizontal line can turn into an alert (🔔).
+- **Order flow & volume:** Order flow pane, Volume profile (visible range, two-tone buy/sell, POC), Volume profile box (drawing tool), impulse profile with low-volume nodes, previous day levels, balance breakout, big-trade bubbles and absorption arrows (one indicator, two modes), volume-dimmed candles, ⚡ level alerts. 👁 on each legend chip hides / shows that indicator; the eye before the chips hides / shows all.
 - **Indicators:**
   - On the chart: SMA, EMA, WMA, Hull MA, VWAP, Bollinger Bands, Keltner Channels, Donchian Channels, Supertrend, Parabolic SAR, Ichimoku.
   - In their own panes: RSI, MACD, Stochastic, Stochastic RSI, CCI, Williams %R, ROC, ATR, ADX/DMI, OBV, MFI.
@@ -204,7 +253,7 @@ Click **🔍 Screener** in the header. Esc goes back to the chart.
 
 ## Your data is saved on your PC
 
-Everything you set up is saved automatically to **`data/userdata.json`** on your computer (in the Windows app: **`%APPDATA%\LinkCharts\data\`**, so it survives updates and reinstalls). That includes watchlists, alerts, drawings, paper-trading account and history, chart layouts, indicators, theme and screener settings.
+Everything you set up is saved automatically to **`data/userdata.json`** on your computer (in the Windows app: **`%APPDATA%\LinkCharts\data\`**, on macOS: **`~/Library/Application Support/LinkCharts/data/`**, so it survives updates and reinstalls). That includes watchlists, alerts, drawings, paper-trading account and history, chart layouts, indicators, theme and screener settings.
 
 - **Survives everything:** reloading, restarting the server or PC, clearing browser data, private windows, and switching browsers.
 - **Speed:** the browser keeps a copy so it opens instantly. Changes are written to the file within a second, and the last ones are flushed when you close the tab.
@@ -229,12 +278,18 @@ Everything you set up is saved automatically to **`data/userdata.json`** on your
 | File | Role |
 |---|---|
 | `Start LinkCharts.bat` · `Start LinkCharts.command` | Double-click launchers for Windows and Mac |
-| `desktop/main.cjs` | Windows app: runs the server inside the app and shows it in its own window (`npm run app` to try it, `npm run dist:win` to build the installer) |
+| `desktop/main.cjs` | Desktop app (Windows and macOS): runs the server inside the app and shows it in its own window (`npm run app` to try it, `npm run dist:win` / `npm run dist:mac` to build the installers) |
 | `desktop/updater.cjs`, `desktop/preload.cjs`, `src/updates.js` | In-app updates from GitHub Releases |
 | `server.mjs` | API, caching, key storage (`data/config.json`), saved user data (`data/userdata.json`), per-market source routing |
 | `src/boot.js` | Startup: loads saved data from disk before the app starts |
 | `providers.mjs` | Provider registry, Yahoo, Binance, Fyers, Twelve Data, Polygon |
-| `providers-extra.mjs` | Coinbase, Kraken, Upstox, CoinGecko, Kite, Alpaca, Tiingo, FMP, EODHD, Marketstack, Alpha Vantage, Tradier + shared time-zone/resampling helpers |
+| `providers-extra.mjs` | Coinbase, Kraken, Upstox public history, CoinGecko, Alpaca, Tiingo, FMP, EODHD, Marketstack, Alpha Vantage, Tradier + shared time-zone/resampling helpers |
+| `brokers.mjs` | Zerodha, Upstox, Dhan, Angel One: login, instruments (nearest futures), history and live tick feeds |
+| `binance-live.mjs` | Binance USDT perpetuals (XAUUSD, XAGUSD, `PAIR.P`) and the live Binance trade + order-book feeds for order flow |
+| `orderflow.mjs` · `live.mjs` | Order-flow collector (buy/sell per minute, book, big trades) and the live hub behind `/api/orderflow/*` and `/api/stream` |
+| `src/addons.js` | Order flow pane, volume profile, VP box, impulse profile, previous day levels, balance breakout, big trades, absorption, level alerts |
+| `src/brokers.js` · `src/clock.js` · `src/eye.js` | Connect-a-broker screen, chart clock + candle countdown, eye show/hide buttons |
+| `tests/` | `npm test` |
 | `src/app.js` | Wiring: toolbar, loading, live updates, quotes, search, shortcuts |
 | `src/chart.js` | Price chart, volume, indicator overlays and panes, legend, coordinate helpers |
 | `src/drawings.js` | Drawing tools (a Lightweight Charts series primitive) |
@@ -246,7 +301,9 @@ Everything you set up is saved automatically to **`data/userdata.json`** on your
 ## Disclaimer & limits
 
 - **Free data:** Yahoo is unofficial and may be delayed, so it's for personal use only; don't publish its data.
-- **Broker logins:** Zerodha and Fyers end every login daily. For Zerodha click **Log in with Zerodha** in ⚙ each day; for Fyers paste a fresh access token.
+- **Broker logins:** Indian brokers end every login daily. Zerodha, Upstox and Dhan need one click a day (LinkCharts opens the login by itself when it has run out); Angel One logs in again by itself; for Fyers paste a fresh access token.
+- **Binance perpetuals are not spot:** XAUUSD / XAGUSD are Binance's USDT-margined perpetual futures. They follow spot gold and silver closely, with small differences (funding, USDT vs USD).
+- **Phone push for level alerts is optional** and goes only to the address you enter (for example `https://ntfy.sh/<your-own-secret-topic>`); at most one every 10 seconds and 60 a day.
 - **Paper trading isn't realistic execution:** no fees, slippage or margin. Your data (watchlists, alerts, drawings, trades) is stored in this browser.
 - **Not investment advice.** This is an educational tool. Market data may be delayed or wrong, and nothing here is a recommendation to buy or sell.
 

@@ -1,6 +1,6 @@
-# Builds the Windows installer on GitHub's machines and attaches it to a Release.
+# Builds the Windows and macOS installers on GitHub's machines and attaches them to a Release.
 # Runs when a version tag (v1.2.3) is pushed, or by hand from the Actions tab.
-name: Build installer
+name: Build installers
 
 on:
   push:
@@ -11,7 +11,17 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  build-windows:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +38,27 @@ jobs:
           name: installer-windows
           path: dist/*.exe
 
+  build-mac:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Apple Silicon (arm64) and Intel (x64) disk images, ad-hoc signed (not notarized)
+      - run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-mac
+          path: dist/*.dmg
+
   release:
-    needs: build
+    needs: [build-windows, build-mac]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -44,9 +73,14 @@ jobs:
 
           **Windows 10 / 11:** download `LinkCharts-Setup-….exe` below and open it.
           If Windows shows "Windows protected your PC", click **More info → Run anyway**.
-
           Already have LinkCharts 1.2 or newer? It updates itself (⚙ › App updates).
-          Mac and Linux: see the [README](https://github.com/Mehal45/LinkCharts#installation).
+
+          **macOS:** download `LinkCharts-…-mac-arm64.dmg` (Apple Silicon: M1 and newer) or `LinkCharts-…-mac-x64.dmg` (Intel).
+          Open it and drag LinkCharts to Applications. The app isn't notarized by Apple, so the first time
+          **right-click LinkCharts in Applications → Open → Open**. If macOS says it "is damaged", run
+          `xattr -cr /Applications/LinkCharts.app` in Terminal once, then open it.
+
+          Linux: see the [README](https://github.com/Mehal45/LinkCharts#installation).
           EOF
       - uses: actions/download-artifact@v4
         with:

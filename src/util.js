@@ -180,10 +180,10 @@ export function modal(title, html, { wide = false } = {}) {
  * In-app replacement for prompt(): resolves to the trimmed text, or null if cancelled.
  * Enter confirms, Esc or clicking outside cancels.
  */
-export function askText(title, { label = "", value = "", placeholder = "", okText = "Save" } = {}) {
+export function askText(title, { label = "", value = "", placeholder = "", okText = "Save", maxLength = 80 } = {}) {
   return new Promise((resolve) => {
     const m = modal(title, `
-      <label class="field"><span>${esc(label)}</span><input class="ask-input" value="${esc(value)}" placeholder="${esc(placeholder)}" maxlength="80" /></label>
+      <label class="field"><span>${esc(label)}</span><input class="ask-input" value="${esc(value)}" placeholder="${esc(placeholder)}" maxlength="${maxLength}" /></label>
       <div class="row-end"><button data-ask="cancel">Cancel</button><button class="primary" data-ask="ok">${esc(okText)}</button></div>`);
     const input = m.el.querySelector(".ask-input");
     let done = false;
